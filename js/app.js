@@ -146,7 +146,8 @@ function computeHoldings(txs) {
 
 // ---------- Formatting ----------
 const fmtUSD = n => n == null ? "–" : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const fmtSh  = n => n == null ? "–" : n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+// Display shares with exactly 3 decimals; the underlying value keeps full precision for math
+const fmtSh  = n => n == null ? "–" : n.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const fmtPct = n => n == null ? "–" : (n >= 0 ? "+" : "") + n.toFixed(2) + "%";
 const fmtDate = d => d.toISOString().slice(0, 10);
 const plClass = n => n == null ? "" : n >= 0 ? "pos" : "neg";
@@ -258,6 +259,8 @@ async function render(txs, fname) {
   renderHeatmap(txs);
   setupFilters(txs);
   renderTxTable();
+  renderNotes(holdings);
+  setupSimTickers(holdings);
   PERF_CACHE = null;
   if (document.getElementById("tab-performance")?.classList.contains("active")) renderPerformance();
 }
@@ -1115,6 +1118,228 @@ document.getElementById("cashSave").addEventListener("click", saveCash);
 ["cashUSD", "cashTHB"].forEach(id =>
   document.getElementById(id).addEventListener("input", updateCashSummary));
 loadCash();
+
+// ---------- Per-ticker notes (persisted in data/note.json) ----------
+let NOTES = {};
+
+async function loadNotes() {
+  try {
+    const res = await fetch("/api/notes");
+    if (res.ok) NOTES = await res.json() || {};
+  } catch { /* server not running */ }
+  if (HOLDINGS.length) renderNotes(HOLDINGS);
+}
+
+function renderNotes(holdings) {
+  const el = document.getElementById("notesList");
+  if (!el) return;
+  if (!holdings.length) { el.innerHTML = '<div class="empty">No holdings</div>'; return; }
+  el.innerHTML = holdings.map(p => `
+    <div class="note-row">
+      <span class="ticker">${p.ticker}</span>
+      <input type="text" class="note-input" data-ticker="${p.ticker}"
+        value="${(NOTES[p.ticker] || "").replace(/"/g, "&quot;")}" placeholder="Add a note…">
+    </div>`).join("");
+}
+
+async function saveNotes() {
+  const btn = document.getElementById("notesSave");
+  const notes = {};
+  document.querySelectorAll("#notesList .note-input").forEach(inp => {
+    if (inp.value.trim()) notes[inp.dataset.ticker] = inp.value;
+  });
+  NOTES = notes;
+  try {
+    await fetch("/api/notes", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(notes),
+    });
+    btn.textContent = "Saved ✓";
+  } catch { btn.textContent = "Failed ✗"; }
+  setTimeout(() => { btn.textContent = "Save notes"; }, 1500);
+}
+
+document.getElementById("notesSave").addEventListener("click", saveNotes);
+loadNotes();
+
+// ---------- New-buy position sizing simulator ----------
+function setupSimTickers(holdings) {
+  const dl = document.getElementById("simTickerList");
+  if (dl) dl.innerHTML = holdings.map(p => `<option value="${p.ticker}">`).join("");
+}
+
+function currentPositionValues() {
+  // Live current value per ticker, plus cash, for the "% of holdings" denominator
+  const map = {};
+  let total = 0;
+  for (const p of HOLDINGS) {
+    const v = p.hasCur ? p.curValue : p.cost;
+    map[p.ticker] = (map[p.ticker] || 0) + v;
+    total += v;
+  }
+  const cash = typeof getCashUSD === "function" ? getCashUSD() : 0;
+  return { map, total, cash };
+}
+
+function renderSim() {
+  const el = document.getElementById("simResult");
+  if (!el) return;
+  const ticker = (document.getElementById("simTicker").value || "").trim().toUpperCase();
+  const price = +document.getElementById("simPrice").value || 0;
+  let shares = +document.getElementById("simShares").value || 0;
+  const amount = +document.getElementById("simAmount").value || 0;
+  // Derive shares from amount when shares not given
+  if (!shares && amount && price) shares = amount / price;
+  const buyValue = shares * price;
+
+  if (!ticker || !price || !shares) {
+    el.innerHTML = '<div class="panel"><div class="empty">Enter a ticker, price, and shares (or amount)</div></div>';
+    return;
+  }
+
+  const { map, total, cash } = currentPositionValues();
+  const grandNow = total + cash;
+  const existing = map[ticker] || 0;
+  const newTickerValue = existing + buyValue;
+  const newGrand = grandNow + buyValue;
+  const pctBefore = grandNow ? existing / grandNow * 100 : 0;
+  const pctAfter = newGrand ? newTickerValue / newGrand * 100 : 0;
+
+  // How every position's weight shifts after the buy (dilution)
+  const rows = [...HOLDINGS.map(p => [p.ticker, p.hasCur ? p.curValue : p.cost]),
+    ...(cash > 0.005 ? [["CASH", cash]] : [])]
+    .map(([t, v]) => {
+      const after = (t === ticker ? v + buyValue : v);
+      return { t, before: grandNow ? v / grandNow * 100 : 0, after: newGrand ? after / newGrand * 100 : 0, isTarget: t === ticker };
+    });
+  if (!map[ticker]) rows.push({ t: ticker, before: 0, after: newGrand ? buyValue / newGrand * 100 : 0, isTarget: true, isNew: true });
+  rows.sort((a, b) => b.after - a.after);
+
+  el.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="label">${ticker} weight after buy</div>
+        <div class="value">${pctAfter.toFixed(2)}%</div>
+        <div class="delta ${pctAfter >= pctBefore ? "pos" : "neg"}">was ${pctBefore.toFixed(2)}% · ${(pctAfter - pctBefore >= 0 ? "+" : "")}${(pctAfter - pctBefore).toFixed(2)} pts</div></div>
+      <div class="card"><div class="label">Buy value</div>
+        <div class="value">$${fmtUSD(buyValue)}</div>
+        <div class="delta">${fmtSh(shares)} shares × $${fmtUSD(price)}</div></div>
+      <div class="card"><div class="label">${ticker} value after</div>
+        <div class="value">$${fmtUSD(newTickerValue)}</div></div>
+      <div class="card"><div class="label">Portfolio total after</div>
+        <div class="value">$${fmtUSD(newGrand)}</div>
+        <div class="delta">was $${fmtUSD(grandNow)}</div></div>
+    </div>
+    <div class="panel table-wrap" style="margin-top:16px">
+      <table>
+        <thead><tr><th class="left">Ticker</th><th>Weight before</th><th>Weight after</th><th>Change</th></tr></thead>
+        <tbody>${rows.map(r => `<tr>
+          <td class="ticker left">${r.t}${r.isNew ? " (new)" : ""}</td>
+          <td>${r.before.toFixed(2)}%</td>
+          <td class="${r.isTarget ? "pos" : ""}">${r.after.toFixed(2)}%</td>
+          <td class="${r.after - r.before >= 0 ? "pos" : "neg"}">${(r.after - r.before >= 0 ? "+" : "")}${(r.after - r.before).toFixed(2)}</td>
+        </tr>`).join("")}</tbody>
+      </table>
+      <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
+        Weights use live current value of each holding${cash > 0.005 ? " plus cash" : ""} as the base.
+        Adding this buy dilutes every other position's weight.
+      </div>
+    </div>`;
+}
+
+["simTicker", "simPrice", "simShares", "simAmount"].forEach(id =>
+  document.getElementById(id).addEventListener("input", e => {
+    // When picking an existing ticker, auto-fill its live price
+    if (id === "simTicker") {
+      const t = e.target.value.trim().toUpperCase();
+      const q = QUOTES[t];
+      if (q && q.price != null && !document.getElementById("simPrice").value)
+        document.getElementById("simPrice").value = q.price.toFixed(2);
+    }
+    renderSim();
+  }));
+
+// Reverse solver: how much to buy so a ticker reaches a target weight of the portfolio.
+// Buying $B raises both the ticker value and the total: (existing + B)/(total + B) = f
+//   → B = (f·total − existing) / (1 − f)
+function renderTarget() {
+  const el = document.getElementById("tgtResult");
+  if (!el) return;
+  const ticker = (document.getElementById("tgtTicker").value || "").trim().toUpperCase();
+  const pct = +document.getElementById("tgtPct").value;
+  const price = +document.getElementById("tgtPrice").value || 0;
+
+  if (!ticker || !(pct > 0) || !price) {
+    el.innerHTML = '<div class="panel"><div class="empty">Enter a ticker, target %, and buy price</div></div>';
+    return;
+  }
+  if (pct >= 100) {
+    el.innerHTML = '<div class="panel"><div class="empty">Target must be under 100% — you can\'t out-buy the rest of the portfolio to reach 100%.</div></div>';
+    return;
+  }
+
+  const { map, total, cash } = currentPositionValues();
+  const grandNow = total + cash;
+  const existing = map[ticker] || 0;
+  const f = pct / 100;
+  const buyValue = (f * grandNow - existing) / (1 - f);
+  const pctNow = grandNow ? existing / grandNow * 100 : 0;
+
+  if (buyValue <= 0.005) {
+    el.innerHTML = `<div class="panel"><div class="empty">
+      ${ticker} is already ${pctNow.toFixed(2)}% of your portfolio — that's at or above your ${pct}% target,
+      so no buy is needed (you'd have to <b>sell</b> to reduce it).
+    </div></div>`;
+    return;
+  }
+
+  const shares = buyValue / price;
+  const newTickerValue = existing + buyValue;
+  const newGrand = grandNow + buyValue;
+
+  el.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="label">Need to buy</div>
+        <div class="value">${fmtSh(shares)} shares</div>
+        <div class="delta">$${fmtUSD(buyValue)} at $${fmtUSD(price)}</div></div>
+      <div class="card"><div class="label">${ticker} weight</div>
+        <div class="value pos">${pctNow.toFixed(2)}% → ${pct}%</div></div>
+      <div class="card"><div class="label">${ticker} value after</div>
+        <div class="value">$${fmtUSD(newTickerValue)}</div>
+        <div class="delta">was $${fmtUSD(existing)}</div></div>
+      <div class="card"><div class="label">Portfolio total after</div>
+        <div class="value">$${fmtUSD(newGrand)}</div>
+        <div class="delta">was $${fmtUSD(grandNow)}</div></div>
+    </div>
+    <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
+      Buying $${fmtUSD(buyValue)} of ${ticker} makes it exactly ${pct}% of the new $${fmtUSD(newGrand)} total
+      (the purchase grows the total too, which is why it's more than a naive ${pct}% of today's $${fmtUSD(grandNow)}).
+    </div>`;
+}
+
+["tgtTicker", "tgtPct", "tgtPrice"].forEach(id =>
+  document.getElementById(id).addEventListener("input", e => {
+    if (id === "tgtTicker") {
+      const t = e.target.value.trim().toUpperCase();
+      const q = QUOTES[t];
+      if (q && q.price != null && !document.getElementById("tgtPrice").value)
+        document.getElementById("tgtPrice").value = q.price.toFixed(2);
+    }
+    renderTarget();
+  }));
+
+// Simulator mode switch: "New buy → weight" vs "Target weight → buy"
+function switchSimMode(mode) {
+  document.querySelectorAll(".sim-mode-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
+  document.getElementById("simMode-buy").style.display = mode === "buy" ? "block" : "none";
+  document.getElementById("simMode-target").style.display = mode === "target" ? "block" : "none";
+  document.getElementById("simResult").style.display = mode === "buy" ? "block" : "none";
+  document.getElementById("tgtResult").style.display = mode === "target" ? "block" : "none";
+  localStorage.setItem("simMode", mode);
+  mode === "buy" ? renderSim() : renderTarget();
+}
+document.querySelectorAll(".sim-mode-btn").forEach(b =>
+  b.addEventListener("click", () => switchSimMode(b.dataset.mode)));
+switchSimMode(localStorage.getItem("simMode") === "target" ? "target" : "buy");
 
 // ---------- Theme toggle ----------
 function applyTheme(t, rerender = true) {
