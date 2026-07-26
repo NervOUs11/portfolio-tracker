@@ -144,6 +144,25 @@ app.post("/api/notes", (req, res) => {
   res.json({ ok: true, file: "data/note.json" });
 });
 
+// ---- Per-ticker tags stored in data/tag.json ({ TICKER: "tag1, tag2", … }) ----
+const TAG_FILE = path.join(DATA_DIR, "tag.json");
+
+app.get("/api/tags", (req, res) => {
+  if (!fs.existsSync(TAG_FILE)) return res.json({});
+  res.type("json").send(fs.readFileSync(TAG_FILE, "utf8"));
+});
+
+app.post("/api/tags", (req, res) => {
+  const tags = {};
+  for (const [k, v] of Object.entries(req.body || {})) {
+    const t = String(k).trim().toUpperCase();
+    if (t && v != null && String(v).trim()) tags[t] = String(v);
+  }
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(TAG_FILE, JSON.stringify(tags, null, 2));
+  res.json({ ok: true, file: "data/tag.json" });
+});
+
 // ---- Persist parsed transactions as JSON in data/ ----
 app.get("/api/transactions", (req, res) => {
   if (!fs.existsSync(TX_FILE)) return res.json(null);

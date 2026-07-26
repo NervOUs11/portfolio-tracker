@@ -62,17 +62,7 @@
           </div>
           <div class="table-wrap" style="max-height:480px;overflow-y:auto">
             <table id="txTable">
-              <thead><tr>
-                <th class="left" data-k="date">Date</th>
-                <th class="left" data-k="ticker">Ticker</th>
-                <th class="left" data-k="action">Action</th>
-                <th data-k="price">Price</th>
-                <th data-k="shares">Shares</th>
-                <th data-k="amount">Amount</th>
-                <th data-k="fee">Fee</th>
-                <th data-k="cost">Cost (USD)</th>
-                <th class="left" data-k="note">Note</th>
-              </tr></thead>
+              <thead></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -124,6 +114,20 @@
               <svg id="donutCur" width="170" height="170" viewBox="0 0 42 42"></svg>
               <div class="legend" id="donutCurLegend"></div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Allocation by tag</h2>
+        <div class="panel">
+          <div class="pie-filter" id="tagFilter"></div>
+          <div class="donut-wrap">
+            <svg id="donutTag" width="170" height="170" viewBox="0 0 42 42"></svg>
+            <div class="legend" id="donutTagLegend"></div>
+          </div>
+          <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
+            Only the tags you select are charted, normalized to 100% among themselves. A stock with several selected tags splits its value equally across them; stocks with no selected tag are excluded.
           </div>
         </div>
       </section>
