@@ -92,6 +92,10 @@ function detectColumns(rows) {
 }
 
 // ---------- Build transactions ----------
+// Stable per-transaction id (for edit / delete)
+let TX_SEQ = 0;
+const nextTxId = () => "t" + Date.now().toString(36) + "_" + (TX_SEQ++);
+
 function buildTransactions(rows, det) {
   const { headerRow, cols } = det;
   const txs = [];
@@ -104,6 +108,7 @@ function buildTransactions(rows, det) {
     if (!date || !ticker || !actionRaw) continue;
     const action = actionRaw.charAt(0).toUpperCase() + actionRaw.slice(1).toLowerCase();
     txs.push({
+      id: nextTxId(),
       date, ticker, action,
       price: parseNum(get("price")),
       shares: parseNum(get("shares")),
@@ -229,7 +234,7 @@ async function loadSavedTransactions() {
     if (!res.ok) return false;
     const data = await res.json();
     if (!data || !Array.isArray(data.transactions) || !data.transactions.length) return false;
-    const txs = data.transactions.map(t => ({ ...t, date: new Date(t.date) }));
+    const txs = data.transactions.map(t => ({ id: t.id || nextTxId(), ...t, date: new Date(t.date) }));
     await render(txs, data.fileName || "saved portfolio");
     return true;
   } catch { return false; }
@@ -333,13 +338,47 @@ function loadColOrder() {
 }
 let COL_ORDER = loadColOrder(), HOLDINGS = [];
 
+// Sortable value per holdings column (nulls sort last)
+const HOLDING_SORT_VAL = {
+  ticker:   p => p.ticker,
+  price:    p => p.livePrice ?? null,
+  shares:   p => p.shares,
+  curValue: p => p.hasCur ? p.curValue : null,
+  avgCost:  p => p.shares ? p.cost / p.shares : null,
+  cost:     p => p.cost,
+  pl:       p => p.hasCur ? p.curValue - p.cost : null,
+  plPct:    p => (p.hasCur && p.cost) ? (p.curValue - p.cost) / p.cost * 100 : null,
+  tags:     p => (TAGS[p.ticker] || "").toLowerCase(),
+};
+let HOLD_SORT = { k: null, dir: 1 }, HOLD_DRAGGING = false;
+
 function renderHoldings(holdings) {
   HOLDINGS = holdings;
+  let rows = holdings;
+  if (HOLD_SORT.k) {
+    const f = HOLDING_SORT_VAL[HOLD_SORT.k], dir = HOLD_SORT.dir;
+    rows = holdings.slice().sort((a, b) => {
+      let va = f(a), vb = f(b);
+      if (va == null) return 1; if (vb == null) return -1;
+      if (typeof va === "string") return va.localeCompare(vb) * dir;
+      return (va - vb) * dir;
+    });
+  }
   const thead = document.querySelector("#holdingsTable thead");
-  thead.innerHTML = "<tr>" + COL_ORDER.map(k =>
-    `<th class="${HOLDING_COLS[k].left ? "left" : ""}" draggable="true" data-col="${k}"
-       title="Drag to reorder columns">${HOLDING_COLS[k].label}</th>`).join("") + "</tr>";
-  document.querySelector("#holdingsTable tbody").innerHTML = holdings.map(p =>
+  thead.innerHTML = "<tr>" + COL_ORDER.map(k => {
+    const arrow = HOLD_SORT.k === k ? (HOLD_SORT.dir === 1 ? " ▲" : " ▼") : "";
+    return `<th class="${HOLDING_COLS[k].left ? "left" : ""}" draggable="true" data-col="${k}"
+       title="Click to sort · drag to reorder">${HOLDING_COLS[k].label}${arrow}</th>`;
+  }).join("") + "</tr>";
+  thead.querySelectorAll("th").forEach(th => {
+    th.addEventListener("click", () => {
+      if (HOLD_DRAGGING) return; // ignore the click that can follow a drag
+      const k = th.dataset.col;
+      if (HOLD_SORT.k === k) HOLD_SORT.dir *= -1; else HOLD_SORT = { k, dir: 1 };
+      renderHoldings(HOLDINGS);
+    });
+  });
+  document.querySelector("#holdingsTable tbody").innerHTML = rows.map(p =>
     "<tr>" + COL_ORDER.map(k => HOLDING_COLS[k].cell(p)).join("") + "</tr>").join("")
     || `<tr><td colspan="${COL_ORDER.length}" class="empty">No open positions</td></tr>`;
   attachColumnDrag(thead);
@@ -348,7 +387,8 @@ function renderHoldings(holdings) {
 function attachColumnDrag(thead) {
   let dragKey = null;
   thead.querySelectorAll("th").forEach(th => {
-    th.addEventListener("dragstart", e => { dragKey = th.dataset.col; e.dataTransfer.effectAllowed = "move"; });
+    th.addEventListener("dragstart", e => { dragKey = th.dataset.col; HOLD_DRAGGING = true; e.dataTransfer.effectAllowed = "move"; });
+    th.addEventListener("dragend", () => { setTimeout(() => { HOLD_DRAGGING = false; }, 0); });
     th.addEventListener("dragover", e => { e.preventDefault(); th.classList.add("drag-over"); });
     th.addEventListener("dragleave", () => th.classList.remove("drag-over"));
     th.addEventListener("drop", e => {
@@ -388,7 +428,7 @@ let TX_COL_ORDER = loadTxColOrder(), TX_DRAGGING = false;
 
 function attachTxColumnDrag(thead) {
   let dragKey = null;
-  thead.querySelectorAll("th").forEach(th => {
+  thead.querySelectorAll("th[data-col]").forEach(th => {
     th.addEventListener("dragstart", e => { dragKey = th.dataset.col; TX_DRAGGING = true; e.dataTransfer.effectAllowed = "move"; });
     th.addEventListener("dragend", () => { setTimeout(() => { TX_DRAGGING = false; }, 0); });
     th.addEventListener("dragover", e => { e.preventDefault(); th.classList.add("drag-over"); });
@@ -588,8 +628,8 @@ function renderTxTable() {
     const arrow = SORT.k === k ? (SORT.dir === 1 ? " ▲" : " ▼") : "";
     return `<th class="${TX_COLS[k].left ? "left" : ""}" draggable="true" data-col="${k}"
        title="Click to sort · drag to reorder">${TX_COLS[k].label}${arrow}</th>`;
-  }).join("") + "</tr>";
-  thead.querySelectorAll("th").forEach(th => {
+  }).join("") + '<th class="tx-actions-h left">Actions</th></tr>';
+  thead.querySelectorAll("th[data-col]").forEach(th => {
     th.addEventListener("click", () => {
       if (TX_DRAGGING) return; // ignore the click that can follow a drag
       const k = th.dataset.col;
@@ -600,12 +640,115 @@ function renderTxTable() {
   attachTxColumnDrag(thead);
 
   document.querySelector("#txTable tbody").innerHTML = rows.map(t =>
-    "<tr>" + TX_COL_ORDER.map(k => TX_COLS[k].cell(t)).join("") + "</tr>").join("")
-    || `<tr><td colspan="${TX_COL_ORDER.length}" class="empty">No matching transactions</td></tr>`;
+    "<tr>" + TX_COL_ORDER.map(k => TX_COLS[k].cell(t)).join("") +
+    `<td class="tx-actions"><button class="tx-edit" data-id="${t.id}" title="Edit">✎</button>` +
+    `<button class="tx-del" data-id="${t.id}" title="Delete">✕</button></td></tr>`).join("")
+    || `<tr><td colspan="${TX_COL_ORDER.length + 1}" class="empty">No matching transactions</td></tr>`;
 }
 
 ["filterTicker", "filterAction", "filterText"].forEach(id =>
   document.getElementById(id).addEventListener("input", renderTxTable));
+
+// ---------- Add / edit / delete transactions ----------
+let editingTxId = null;
+const capF = s => s[0].toUpperCase() + s.slice(1);
+
+function readTxForm() {
+  const num = id => { const v = document.getElementById(id).value.trim(); return v === "" ? null : Number(v); };
+  return {
+    date: parseDate(document.getElementById("txfDate").value),
+    ticker: document.getElementById("txfTicker").value.trim().toUpperCase(),
+    action: document.getElementById("txfAction").value,
+    price: num("txfPrice"), shares: num("txfShares"), amount: num("txfAmount"),
+    fee: num("txfFee"), cost: num("txfCost"),
+    note: document.getElementById("txfNote").value.trim(),
+  };
+}
+
+// Cost is derived: amount − fee (fee defaults to 0)
+function updateTxCost() {
+  const amt = document.getElementById("txfAmount").value.trim();
+  const costEl = document.getElementById("txfCost");
+  if (amt === "") { costEl.value = ""; return; }
+  const fee = parseFloat(document.getElementById("txfFee").value) || 0;
+  costEl.value = (parseFloat(amt) - fee).toFixed(2);
+}
+
+function resetTxForm() {
+  editingTxId = null;
+  document.getElementById("txForm").reset();
+  updateTxCost();
+  document.getElementById("txfSubmit").textContent = "Add transaction";
+  document.getElementById("txFormTitle").textContent = "New transaction";
+}
+
+async function persistAndRerender() {
+  await saveTransactions(ALL_TXS, CURRENT_FILE);
+  await render(ALL_TXS, CURRENT_FILE);
+}
+
+async function submitTxForm(e) {
+  e.preventDefault();
+  const v = readTxForm();
+  if (!v.date || !v.ticker || !v.action) { alert("Date, ticker, and action are required."); return; }
+  if (editingTxId) {
+    const i = ALL_TXS.findIndex(t => t.id === editingTxId);
+    if (i >= 0) ALL_TXS[i] = { ...ALL_TXS[i], ...v, curValue: null, pl: null };
+  } else {
+    ALL_TXS.push({ id: nextTxId(), ...v });
+  }
+  ALL_TXS.sort((a, b) => a.date - b.date);
+  resetTxForm();
+  await persistAndRerender();
+}
+
+function editTx(id) {
+  const t = ALL_TXS.find(x => x.id === id);
+  if (!t) return;
+  editingTxId = id;
+  document.getElementById("txfDate").value = t.date ? fmtDate(t.date) : "";
+  document.getElementById("txfTicker").value = t.ticker || "";
+  document.getElementById("txfAction").value = t.action || "Buy";
+  ["price", "shares", "amount"].forEach(k =>
+    document.getElementById("txf" + capF(k)).value = t[k] ?? "");
+  document.getElementById("txfFee").value = t.fee ?? 0;
+  document.getElementById("txfNote").value = t.note || "";
+  updateTxCost(); // cost = amount − fee
+
+  document.getElementById("txfSubmit").textContent = "Update transaction";
+  document.getElementById("txFormTitle").textContent = "Editing " + t.ticker + " · " + fmtDate(t.date);
+  const form = document.getElementById("txForm");
+  form.style.display = "flex";
+  form.scrollIntoView({ block: "center" });
+}
+
+async function deleteTx(id) {
+  const t = ALL_TXS.find(x => x.id === id);
+  if (!t) return;
+  if (!confirm(`Delete ${t.action} ${t.ticker} on ${fmtDate(t.date)}?`)) return;
+  ALL_TXS = ALL_TXS.filter(x => x.id !== id);
+  if (editingTxId === id) resetTxForm();
+  await persistAndRerender();
+}
+
+["txfAmount", "txfFee"].forEach(id =>
+  document.getElementById(id).addEventListener("input", updateTxCost));
+document.getElementById("txForm").addEventListener("submit", submitTxForm);
+document.getElementById("txfCancel").addEventListener("click", () => {
+  resetTxForm();
+  document.getElementById("txForm").style.display = "none";
+});
+document.getElementById("txAddToggle").addEventListener("click", () => {
+  const form = document.getElementById("txForm");
+  const showing = form.style.display !== "none";
+  if (showing) { resetTxForm(); form.style.display = "none"; }
+  else { resetTxForm(); form.style.display = "flex"; document.getElementById("txfDate").focus(); }
+});
+// Edit / delete via delegation (tbody re-renders)
+document.getElementById("txTable").addEventListener("click", e => {
+  const ed = e.target.closest(".tx-edit"); if (ed) { editTx(ed.dataset.id); return; }
+  const dl = e.target.closest(".tx-del"); if (dl) { deleteTx(dl.dataset.id); return; }
+});
 
 // ---------- File handling ----------
 function handleFile(file) {
