@@ -55,6 +55,25 @@
       <section>
         <h2>Transactions</h2>
         <div class="panel">
+          <button id="txAddToggle" style="margin-bottom:12px">＋ Add transaction</button>
+          <form id="txForm" class="tx-form" style="display:none">
+            <div class="tx-form-title" id="txFormTitle">New transaction</div>
+            <div class="tx-form-fields">
+              <label>Date<input id="txfDate" type="date"></label>
+              <label>Ticker<input id="txfTicker" type="text" placeholder="VOO"></label>
+              <label>Action<select id="txfAction"><option>Buy</option><option>Sell</option><option>Split</option></select></label>
+              <label>Price<input id="txfPrice" type="number" step="any" min="0" placeholder="0.00"></label>
+              <label>Shares<input id="txfShares" type="number" step="any" min="0" placeholder="0.000"></label>
+              <label>Amount<input id="txfAmount" type="number" step="any" min="0" placeholder="0.00"></label>
+              <label>Fee<input id="txfFee" type="number" step="any" min="0" value="0"></label>
+              <label>Cost (= amount − fee)<input id="txfCost" type="number" step="any" min="0" placeholder="auto" readonly></label>
+              <label>Note<input id="txfNote" type="text" placeholder="optional"></label>
+            </div>
+            <div class="tx-form-actions">
+              <button type="submit" id="txfSubmit">Add transaction</button>
+              <button type="button" id="txfCancel">Cancel</button>
+            </div>
+          </form>
           <div class="filters">
             <select id="filterTicker"><option value="">All tickers</option></select>
             <select id="filterAction"><option value="">All actions</option></select>

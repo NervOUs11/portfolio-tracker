@@ -188,6 +188,35 @@ tbody tr:hover { background: rgba(122, 74, 47, .22); }
 .tag-add:focus { border-bottom-color: var(--accent); }
 .note { color: var(--muted); font-size: 15px; white-space: normal; max-width: 260px; }
 
+/* Add / edit transaction form */
+#txAddToggle, #txfSubmit, #txfCancel {
+  background: var(--accent); color: #0D0D0D; border: 2px solid var(--accent); border-radius: 0;
+  padding: 8px 16px; font-family: var(--px-font); font-size: 9px; cursor: pointer; box-shadow: 2px 2px 0 #000;
+}
+#txfCancel { background: var(--panel); color: var(--text); border-color: var(--border); }
+#txAddToggle:active, #txfSubmit:active, #txfCancel:active { transform: translate(2px, 2px); box-shadow: none; }
+body.theme-b #txAddToggle, body.theme-b #txfSubmit { color: #FBF6EA; box-shadow: 2px 2px 0 #D5C3A1; }
+body.theme-b #txfCancel { box-shadow: 2px 2px 0 #D5C3A1; }
+.tx-form { flex-direction: column; gap: 12px; margin-bottom: 16px; padding: 14px; border: 2px dashed var(--border); background: var(--bg); }
+.tx-form-title { font-family: var(--px-font); font-size: 9px; color: var(--accent); }
+.tx-form-fields { display: flex; gap: 12px; flex-wrap: wrap; }
+.tx-form label { display: flex; flex-direction: column; gap: 5px; font-family: var(--px-font); font-size: 7px; color: var(--muted); text-transform: uppercase; }
+.tx-form input, .tx-form select {
+  background: var(--panel); color: var(--text); border: 2px solid var(--border); border-radius: 0;
+  padding: 6px 8px; font-family: "VT323", monospace; font-size: 16px; width: 120px; outline: none;
+}
+.tx-form input:focus, .tx-form select:focus { border-color: var(--accent); }
+.tx-form input[readonly] { color: var(--muted); border-style: dashed; cursor: not-allowed; }
+.tx-form-actions { display: flex; gap: 10px; }
+.tx-actions { white-space: nowrap; }
+.tx-actions button {
+  background: none; border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+  font-family: inherit; font-size: 12px; padding: 2px 7px; margin: 0 1px; border-radius: 0;
+}
+.tx-edit:hover { color: var(--accent); border-color: var(--accent); }
+.tx-del:hover { color: var(--red); border-color: var(--red); }
+#txTable thead th.tx-actions-h { cursor: default; }
+
 /* Filters */
 .filters { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .filters select, .filters input {
