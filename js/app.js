@@ -260,6 +260,7 @@ async function render(txs, fname) {
   setupFilters(txs);
   renderTxTable();
   renderNotes(holdings);
+  renderTagPie();
   setupSimTickers(holdings);
   PERF_CACHE = null;
   if (document.getElementById("tab-performance")?.classList.contains("active")) renderPerformance();
@@ -290,6 +291,10 @@ function renderCards(txs, holdings) {
     </div>`).join("");
 }
 
+// HTML escaping for user-entered tag text
+const escHtml = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const escAttr = s => escHtml(s).replace(/"/g, "&quot;");
+
 // Holdings columns — order is user-adjustable (drag headers), persisted in localStorage
 const HOLDING_COLS = {
   ticker:   { label: "Ticker", left: true, cell: p => `<td class="ticker left">${p.ticker}</td>` },
@@ -307,8 +312,16 @@ const HOLDING_COLS = {
                 const pl = p.hasCur ? p.curValue - p.cost : null;
                 const pct = pl != null && p.cost ? pl / p.cost * 100 : null;
                 return `<td class="${plClass(pct)}">${fmtPct(pct)}</td>`; } },
+  tags:     { label: "Tags", left: true, cell: p => {
+                const list = parseTags(TAGS[p.ticker]);
+                const chips = list.map(t =>
+                  `<span class="tag-chip" data-ticker="${escAttr(p.ticker)}" data-tag="${escAttr(t)}">` +
+                  `<span class="tag-text" contenteditable="true" spellcheck="false">${escHtml(t)}</span>` +
+                  `<button class="tag-del" title="Delete tag">×</button></span>`).join("");
+                return `<td class="left tags-cell">${chips}` +
+                  `<input class="tag-add" data-ticker="${escAttr(p.ticker)}" placeholder="+ tag"></td>`; } },
 };
-const DEFAULT_COL_ORDER = ["ticker", "price", "shares", "curValue", "avgCost", "cost", "pl", "plPct"];
+const DEFAULT_COL_ORDER = ["ticker", "price", "shares", "curValue", "avgCost", "cost", "pl", "plPct", "tags"];
 
 function loadColOrder() {
   try {
@@ -345,6 +358,48 @@ function attachColumnDrag(thead) {
       COL_ORDER.splice(COL_ORDER.indexOf(target), 0, ...COL_ORDER.splice(COL_ORDER.indexOf(dragKey), 1));
       localStorage.setItem("holdingsColOrder", JSON.stringify(COL_ORDER));
       renderHoldings(HOLDINGS);
+    });
+  });
+}
+
+// Transactions columns — sortable (click) and reorderable (drag), order persisted
+const TX_COLS = {
+  date:   { label: "Date", left: true, cell: t => `<td>${fmtDate(t.date)}</td>` },
+  ticker: { label: "Ticker", left: true, cell: t => `<td class="ticker left">${t.ticker}</td>` },
+  action: { label: "Action", left: true, cell: t => `<td class="left"><span class="tag ${t.action}">${t.action}</span></td>` },
+  price:  { label: "Price", cell: t => `<td>${t.price != null ? "$" + fmtUSD(t.price) : "–"}</td>` },
+  shares: { label: "Shares", cell: t => `<td>${fmtSh(t.shares)}</td>` },
+  amount: { label: "Amount", cell: t => `<td>${t.amount != null ? "$" + fmtUSD(t.amount) : "–"}</td>` },
+  fee:    { label: "Fee", cell: t => `<td>${t.fee != null ? "$" + fmtUSD(t.fee) : "–"}</td>` },
+  cost:   { label: "Cost (USD)", cell: t => `<td>${t.cost != null ? "$" + fmtUSD(t.cost) : "–"}</td>` },
+  note:   { label: "Note", left: true, cell: t => `<td class="note left">${t.note || ""}</td>` },
+};
+const TX_DEFAULT_ORDER = ["date", "ticker", "action", "price", "shares", "amount", "fee", "cost", "note"];
+
+function loadTxColOrder() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("txColOrder"));
+    if (Array.isArray(saved) && saved.length === TX_DEFAULT_ORDER.length &&
+        TX_DEFAULT_ORDER.every(k => saved.includes(k))) return saved;
+  } catch { /* fall through to default */ }
+  return [...TX_DEFAULT_ORDER];
+}
+let TX_COL_ORDER = loadTxColOrder(), TX_DRAGGING = false;
+
+function attachTxColumnDrag(thead) {
+  let dragKey = null;
+  thead.querySelectorAll("th").forEach(th => {
+    th.addEventListener("dragstart", e => { dragKey = th.dataset.col; TX_DRAGGING = true; e.dataTransfer.effectAllowed = "move"; });
+    th.addEventListener("dragend", () => { setTimeout(() => { TX_DRAGGING = false; }, 0); });
+    th.addEventListener("dragover", e => { e.preventDefault(); th.classList.add("drag-over"); });
+    th.addEventListener("dragleave", () => th.classList.remove("drag-over"));
+    th.addEventListener("drop", e => {
+      e.preventDefault(); th.classList.remove("drag-over");
+      const target = th.dataset.col;
+      if (!dragKey || dragKey === target) return;
+      TX_COL_ORDER.splice(TX_COL_ORDER.indexOf(target), 0, ...TX_COL_ORDER.splice(TX_COL_ORDER.indexOf(dragKey), 1));
+      localStorage.setItem("txColOrder", JSON.stringify(TX_COL_ORDER));
+      renderTxTable();
     });
   });
 }
@@ -528,26 +583,27 @@ function renderTxTable() {
     if (typeof va === "string") return va.localeCompare(vb) * dir;
     return (va - vb) * dir;
   });
-  document.querySelector("#txTable tbody").innerHTML = rows.map(t => `<tr>
-    <td>${fmtDate(t.date)}</td>
-    <td class="ticker left">${t.ticker}</td>
-    <td class="left"><span class="tag ${t.action}">${t.action}</span></td>
-    <td>${t.price != null ? "$" + fmtUSD(t.price) : "–"}</td>
-    <td>${fmtSh(t.shares)}</td>
-    <td>${t.amount != null ? "$" + fmtUSD(t.amount) : "–"}</td>
-    <td>${t.fee != null ? "$" + fmtUSD(t.fee) : "–"}</td>
-    <td>${t.cost != null ? "$" + fmtUSD(t.cost) : "–"}</td>
-    <td class="note left">${t.note || ""}</td>
-  </tr>`).join("") || `<tr><td colspan="9" class="empty">No matching transactions</td></tr>`;
+  const thead = document.querySelector("#txTable thead");
+  thead.innerHTML = "<tr>" + TX_COL_ORDER.map(k => {
+    const arrow = SORT.k === k ? (SORT.dir === 1 ? " ▲" : " ▼") : "";
+    return `<th class="${TX_COLS[k].left ? "left" : ""}" draggable="true" data-col="${k}"
+       title="Click to sort · drag to reorder">${TX_COLS[k].label}${arrow}</th>`;
+  }).join("") + "</tr>";
+  thead.querySelectorAll("th").forEach(th => {
+    th.addEventListener("click", () => {
+      if (TX_DRAGGING) return; // ignore the click that can follow a drag
+      const k = th.dataset.col;
+      if (SORT.k === k) SORT.dir *= -1; else SORT = { k, dir: 1 };
+      renderTxTable();
+    });
+  });
+  attachTxColumnDrag(thead);
+
+  document.querySelector("#txTable tbody").innerHTML = rows.map(t =>
+    "<tr>" + TX_COL_ORDER.map(k => TX_COLS[k].cell(t)).join("") + "</tr>").join("")
+    || `<tr><td colspan="${TX_COL_ORDER.length}" class="empty">No matching transactions</td></tr>`;
 }
 
-document.querySelectorAll("#txTable thead th").forEach(th => {
-  th.addEventListener("click", () => {
-    const k = th.dataset.k;
-    if (SORT.k === k) SORT.dir *= -1; else SORT = { k, dir: 1 };
-    renderTxTable();
-  });
-});
 ["filterTicker", "filterAction", "filterText"].forEach(id =>
   document.getElementById(id).addEventListener("input", renderTxTable));
 
@@ -1162,6 +1218,133 @@ async function saveNotes() {
 document.getElementById("notesSave").addEventListener("click", saveNotes);
 loadNotes();
 
+// ---------- Per-ticker tags + allocation-by-tag pie (data/tag.json) ----------
+let TAGS = {};
+let TAG_UNCHECKED = new Set(JSON.parse(localStorage.getItem("tagUnchecked") || "[]"));
+
+const parseTags = s => [...new Set((s || "").split(",").map(x => x.trim()).filter(Boolean))];
+function allTags() {
+  const set = new Set();
+  for (const t in TAGS) parseTags(TAGS[t]).forEach(tag => set.add(tag));
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+async function loadTags() {
+  try {
+    const res = await fetch("/api/tags");
+    if (res.ok) TAGS = await res.json() || {};
+  } catch { /* server not running */ }
+  if (HOLDINGS.length) { renderHoldings(HOLDINGS); renderTagPie(); }
+}
+
+// Color per tag: stable by tag order; "Untagged" is a neutral gray
+function tagColorOf(tag) {
+  if (tag === "Untagged") return "#8b8b8b";
+  const i = allTags().indexOf(tag);
+  return COLORS[Math.max(0, i) % COLORS.length];
+}
+
+function renderTagPie() {
+  const filter = document.getElementById("tagFilter");
+  const tags = allTags();
+  if (!filter) return;
+  if (!tags.length) {
+    filter.innerHTML = "";
+    renderDonut("donutTag", "donutTagLegend", [], p => p.value, tagColorOf);
+    document.getElementById("donutTagLegend").innerHTML =
+      '<div class="empty">Add tags in the Holdings table\'s Tags column, then they appear here</div>';
+    return;
+  }
+  // Checkbox per tag
+  filter.innerHTML = tags.map(tag => {
+    const off = TAG_UNCHECKED.has(tag);
+    return `<label class="${off ? "off" : ""}">
+      <input type="checkbox" data-tag="${tag.replace(/"/g, "&quot;")}" ${off ? "" : "checked"}>
+      <span class="swatch" style="background:${tagColorOf(tag)}"></span>${tag}</label>`;
+  }).join("");
+  filter.querySelectorAll("input").forEach(cb => cb.addEventListener("change", () => {
+    cb.checked ? TAG_UNCHECKED.delete(cb.dataset.tag) : TAG_UNCHECKED.add(cb.dataset.tag);
+    localStorage.setItem("tagUnchecked", JSON.stringify([...TAG_UNCHECKED]));
+    renderTagPie();
+  }));
+
+  // Only the selected tags are charted, normalized to 100% among themselves.
+  // A stock splits its value equally across the selected tags it carries; stocks
+  // with no selected tag are excluded entirely.
+  const selected = new Set(tags.filter(t => !TAG_UNCHECKED.has(t)));
+  const tagVal = {};
+  for (const p of HOLDINGS) {
+    const v = p.hasCur ? p.curValue : p.cost;
+    const mine = parseTags(TAGS[p.ticker]).filter(t => selected.has(t));
+    if (mine.length) { const share = v / mine.length; mine.forEach(t => tagVal[t] = (tagVal[t] || 0) + share); }
+  }
+  const items = Object.entries(tagVal).map(([tag, value]) => ({ ticker: tag, value }));
+  renderDonut("donutTag", "donutTagLegend", items, p => p.value, tagColorOf);
+}
+
+loadTags();
+
+// ---- Inline tag editing in the Holdings "Tags" column (add / edit / delete) ----
+function setTagsFor(ticker, list) {
+  const clean = [...new Set(list.map(s => s.trim()).filter(Boolean))];
+  if (clean.length) TAGS[ticker] = clean.join(", ");
+  else delete TAGS[ticker];
+}
+async function persistTagsAndRefresh() {
+  try {
+    await fetch("/api/tags", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(TAGS),
+    });
+  } catch { /* server not running */ }
+  if (HOLDINGS.length) { renderHoldings(HOLDINGS); renderTagPie(); }
+}
+
+const holdingsTableEl = document.getElementById("holdingsTable");
+
+// Delete a tag chip
+holdingsTableEl.addEventListener("click", e => {
+  const del = e.target.closest(".tag-del");
+  if (!del) return;
+  const chip = del.closest(".tag-chip");
+  const { ticker, tag } = chip.dataset;
+  setTagsFor(ticker, parseTags(TAGS[ticker]).filter(t => t !== tag));
+  persistTagsAndRefresh();
+});
+
+// Enter: add a new tag (in the +tag input) or commit an edit (in a chip)
+holdingsTableEl.addEventListener("keydown", async e => {
+  if (e.key === "Escape" && e.target.classList.contains("tag-text")) {
+    e.target.textContent = e.target.closest(".tag-chip").dataset.tag; // revert
+    e.target.blur();
+    return;
+  }
+  if (e.key !== "Enter") return;
+  const add = e.target.closest(".tag-add");
+  if (add) {
+    e.preventDefault();
+    const ticker = add.dataset.ticker, val = add.value.trim();
+    if (!val) return;
+    setTagsFor(ticker, [...parseTags(TAGS[ticker]), ...val.split(",")]);
+    await persistTagsAndRefresh();
+    document.querySelector(`#holdingsTable .tag-add[data-ticker="${CSS.escape(ticker)}"]`)?.focus();
+    return;
+  }
+  if (e.target.classList.contains("tag-text")) { e.preventDefault(); e.target.blur(); }
+});
+
+// Blur of an editable chip: commit the renamed tag (blur doesn't bubble → capture)
+holdingsTableEl.addEventListener("blur", e => {
+  const txt = e.target;
+  if (!txt.classList || !txt.classList.contains("tag-text")) return;
+  const chip = txt.closest(".tag-chip");
+  const { ticker, tag: oldTag } = chip.dataset;
+  const newTag = txt.textContent.trim();
+  if (newTag === oldTag) return;
+  setTagsFor(ticker, parseTags(TAGS[ticker]).map(t => (t === oldTag ? newTag : t)));
+  persistTagsAndRefresh();
+}, true);
+
 // ---------- New-buy position sizing simulator ----------
 function setupSimTickers(holdings) {
   const dl = document.getElementById("simTickerList");
@@ -1349,7 +1532,7 @@ function applyTheme(t, rerender = true) {
   document.body.classList.toggle("theme-b", t === "b");
   document.getElementById("themeSwitch")?.classList.toggle("b", t === "b");
   if (!rerender) return;
-  if (HOLDINGS.length) renderDonuts(HOLDINGS);
+  if (HOLDINGS.length) { renderDonuts(HOLDINGS); renderTagPie(); }
   if (PERF_DATA) {
     // regenerate the performance HTML so the value chart picks up the new colors
     PERF_CACHE = perfHTML(PERF_DATA);
