@@ -63,7 +63,7 @@ const HEADER_MAP = [
   { key: "shares",  match: h => /จำนวนหุ้น|shares|quantity|qty|units/i.test(h) },
   { key: "amount",  match: h => /ราคาที่จ่าย|^amount|total paid/i.test(h) },
   { key: "fee",     match: h => /ค่าธรรมเนียม|fee|commission/i.test(h) },
-  { key: "cost",    match: h => /^ต้นทุน \(|^ต้นทุน$|^cost/i.test(h) },
+  { key: "cost",    match: h => /^ต้นทุน \(|^ต้นทุน$|^cost|^invested/i.test(h) },
   { key: "curValue",match: h => /มูลค่าปัจจุบัน|current value|market value/i.test(h) },
   { key: "pl",      match: h => /กำไร\/ขาดทุน \(USD|^p[\/&]?l$|profit/i.test(h) },
   { key: "note",    match: h => /note|หมายเหตุ|memo/i.test(h) },
@@ -272,10 +272,17 @@ async function render(txs, fname) {
 }
 
 function renderCards(txs, holdings) {
-  // Net invested = actual cash deployed: buy amounts (fees included) − sell proceeds
-  const netInvested = txs.reduce((s, t) => t.action === "Sell"
-    ? s - ((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0))
-    : s + (t.amount ?? t.cost ?? 0), 0);
+  // Net invested = buy Total paid − sell proceeds. Split rows are excluded, and a Sell
+  // on the same day as a Split of the same ticker is a split artifact → skip it too.
+  const splitDays = new Set(txs.filter(t => t.action === "Split").map(t => t.ticker + "|" + fmtDate(t.date)));
+  const netInvested = txs.reduce((s, t) => {
+    if (t.action === "Split") return s;
+    if (t.action === "Sell") {
+      if (splitDays.has(t.ticker + "|" + fmtDate(t.date))) return s;
+      return s - ((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0));
+    }
+    return s + (t.amount ?? 0);
+  }, 0);
   const curKnown = holdings.filter(p => p.hasCur);
   const curValue = curKnown.reduce((s, p) => s + p.curValue, 0);
   const curCost = curKnown.reduce((s, p) => s + p.cost, 0);
@@ -284,7 +291,7 @@ function renderCards(txs, holdings) {
   const anyLive = holdings.some(p => p.live);
   const cards = [
     { label: anyLive ? "Current value (live)" : "Current value (from CSV)", value: "$" + fmtUSD(curValue) },
-    { label: "Net invested (buy cost + fee - sell)", value: "$" + fmtUSD(netInvested) },
+    { label: "Net invested (buys − sells)", value: "$" + fmtUSD(netInvested) },
     { label: "Unrealized P/L", value: (unreal >= 0 ? "+$" : "-$") + fmtUSD(Math.abs(unreal)),
       delta: fmtPct(curCost ? unreal / curCost * 100 : null), cls: plClass(unreal) },
   ];
@@ -300,6 +307,16 @@ function renderCards(txs, holdings) {
 const escHtml = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const escAttr = s => escHtml(s).replace(/"/g, "&quot;");
 
+// ---------- Pixel icon set (inline SVG, inherits currentColor) ----------
+const pxSvg = (vb, d, cls) =>
+  `<svg class="px-icon ${cls}" viewBox="0 0 ${vb}" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="${d}"/></svg>`;
+const ICON = {
+  sortUp:   pxSvg("7 4", "M3 0h1v1h-1zM2 1h3v1h-3zM1 2h5v1h-5zM0 3h7v1h-7z", "icon-sort"),
+  sortDown: pxSvg("7 4", "M0 0h7v1h-7zM1 1h5v1h-5zM2 2h3v1h-3zM3 3h1v1h-1z", "icon-sort"),
+  edit:     pxSvg("8 8", "M6 0h2v1h-2zM5 1h2v1h-2zM4 2h2v1h-2zM3 3h2v1h-2zM2 4h2v1h-2zM1 5h2v1h-2zM0 6h2v1h-2zM0 7h1v1h-1z", "icon-edit"),
+  del:      pxSvg("7 7", "M0 0h1v1h-1zM6 0h1v1h-1zM1 1h1v1h-1zM5 1h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM3 3h1v1h-1zM2 4h1v1h-1zM4 4h1v1h-1zM1 5h1v1h-1zM5 5h1v1h-1zM0 6h1v1h-1zM6 6h1v1h-1z", "icon-del"),
+};
+
 // Holdings columns — order is user-adjustable (drag headers), persisted in localStorage
 const HOLDING_COLS = {
   ticker:   { label: "Ticker", left: true, cell: p => `<td class="ticker left">${p.ticker}</td>` },
@@ -308,8 +325,8 @@ const HOLDING_COLS = {
                 : "–"}</td>` },
   shares:   { label: "Shares", cell: p => `<td>${fmtSh(p.shares)}</td>` },
   curValue: { label: "Current value*", cell: p => `<td>${p.hasCur ? "$" + fmtUSD(p.curValue) : "–"}</td>` },
-  avgCost:  { label: "Avg cost/share", cell: p => `<td>$${fmtUSD(p.shares ? p.cost / p.shares : null)}</td>` },
-  cost:     { label: "Cost basis (USD)", cell: p => `<td>$${fmtUSD(p.cost)}</td>` },
+  avgCost:  { label: "Avg invested/share", cell: p => `<td>$${fmtUSD(p.shares ? p.cost / p.shares : null)}</td>` },
+  cost:     { label: "Invested", cell: p => `<td>$${fmtUSD(p.cost)}</td>` },
   pl:       { label: "Unrealized P/L", cell: p => {
                 const pl = p.hasCur ? p.curValue - p.cost : null;
                 return `<td class="${plClass(pl)}">${pl == null ? "–" : (pl >= 0 ? "+$" : "-$") + fmtUSD(Math.abs(pl))}</td>`; } },
@@ -366,7 +383,7 @@ function renderHoldings(holdings) {
   }
   const thead = document.querySelector("#holdingsTable thead");
   thead.innerHTML = "<tr>" + COL_ORDER.map(k => {
-    const arrow = HOLD_SORT.k === k ? (HOLD_SORT.dir === 1 ? " ▲" : " ▼") : "";
+    const arrow = HOLD_SORT.k === k ? (HOLD_SORT.dir === 1 ? ICON.sortUp : ICON.sortDown) : "";
     return `<th class="${HOLDING_COLS[k].left ? "left" : ""}" draggable="true" data-col="${k}"
        title="Click to sort · drag to reorder">${HOLDING_COLS[k].label}${arrow}</th>`;
   }).join("") + "</tr>";
@@ -409,9 +426,9 @@ const TX_COLS = {
   action: { label: "Action", left: true, cell: t => `<td class="left"><span class="tag ${t.action}">${t.action}</span></td>` },
   price:  { label: "Price", cell: t => `<td>${t.price != null ? "$" + fmtUSD(t.price) : "–"}</td>` },
   shares: { label: "Shares", cell: t => `<td>${fmtSh(t.shares)}</td>` },
-  amount: { label: "Amount", cell: t => `<td>${t.amount != null ? "$" + fmtUSD(t.amount) : "–"}</td>` },
+  amount: { label: "Total paid", cell: t => `<td>${t.amount != null ? "$" + fmtUSD(t.amount) : "–"}</td>` },
   fee:    { label: "Fee", cell: t => `<td>${t.fee != null ? "$" + fmtUSD(t.fee) : "–"}</td>` },
-  cost:   { label: "Cost (USD)", cell: t => `<td>${t.cost != null ? "$" + fmtUSD(t.cost) : "–"}</td>` },
+  cost:   { label: "Invested", cell: t => `<td>${t.cost != null ? "$" + fmtUSD(t.cost) : "–"}</td>` },
   note:   { label: "Note", left: true, cell: t => `<td class="note left">${t.note || ""}</td>` },
 };
 const TX_DEFAULT_ORDER = ["date", "ticker", "action", "price", "shares", "amount", "fee", "cost", "note"];
@@ -454,8 +471,10 @@ function renderDonuts(holdings) {
     ? [...holdings, { ticker: "CASH", cost: cash, curValue: cash, hasCur: true }]
     : holdings.slice();
 
-  // Stable color per ticker (based on full list order), so filtering doesn't recolor slices
-  const colorOf = t => COLORS[Math.max(0, items.findIndex(p => p.ticker === t)) % COLORS.length];
+  // Stable color per ticker (based on full list order), so filtering doesn't recolor slices.
+  // Cash always uses the same gold as the tag pie.
+  const colorOf = t => t === "CASH" ? "#c9a227"
+    : COLORS[Math.max(0, items.findIndex(p => p.ticker === t)) % COLORS.length];
 
   const bar = document.getElementById("pieTickers");
   bar.innerHTML = items.map(p => {
@@ -492,7 +511,9 @@ function renderDonut(svgId, legendId, holdings, valueOf, colorOf) {
     leg += `<div class="row"><span class="swatch" style="background:${color}"></span>
       <span>${p.ticker}</span><span class="pct">${pct.toFixed(1)}%</span></div>`;
   });
-  svg.innerHTML = parts;
+  const center = `<text x="21" y="20.4" text-anchor="middle" class="donut-total">$${fmtUSD(total)}</text>` +
+    `<text x="21" y="24.3" text-anchor="middle" class="donut-total-lbl">TOTAL</text>`;
+  svg.innerHTML = parts + center;
   legend.innerHTML = leg;
 }
 
@@ -625,7 +646,7 @@ function renderTxTable() {
   });
   const thead = document.querySelector("#txTable thead");
   thead.innerHTML = "<tr>" + TX_COL_ORDER.map(k => {
-    const arrow = SORT.k === k ? (SORT.dir === 1 ? " ▲" : " ▼") : "";
+    const arrow = SORT.k === k ? (SORT.dir === 1 ? ICON.sortUp : ICON.sortDown) : "";
     return `<th class="${TX_COLS[k].left ? "left" : ""}" draggable="true" data-col="${k}"
        title="Click to sort · drag to reorder">${TX_COLS[k].label}${arrow}</th>`;
   }).join("") + '<th class="tx-actions-h left">Actions</th></tr>';
@@ -641,8 +662,8 @@ function renderTxTable() {
 
   document.querySelector("#txTable tbody").innerHTML = rows.map(t =>
     "<tr>" + TX_COL_ORDER.map(k => TX_COLS[k].cell(t)).join("") +
-    `<td class="tx-actions"><button class="tx-edit" data-id="${t.id}" title="Edit">✎</button>` +
-    `<button class="tx-del" data-id="${t.id}" title="Delete">✕</button></td></tr>`).join("")
+    `<td class="tx-actions"><button class="tx-edit" data-id="${t.id}" title="Edit">${ICON.edit}</button>` +
+    `<button class="tx-del" data-id="${t.id}" title="Delete">${ICON.del}</button></td></tr>`).join("")
     || `<tr><td colspan="${TX_COL_ORDER.length + 1}" class="empty">No matching transactions</td></tr>`;
 }
 
@@ -847,7 +868,9 @@ async function computePerformance(txs) {
   };
 
   // External flows & share changes per trading day (weekend trades roll to next session)
-  const flowByIdx = new Map(), deltaByIdx = new Map();
+  // A Sell sharing a day+ticker with a Split is a split artifact (excluded from net invested)
+  const niSplitDays = new Set(txs.filter(t => t.action === "Split").map(t => t.ticker + "|" + t.date.toISOString().slice(0, 10)));
+  const flowByIdx = new Map(), deltaByIdx = new Map(), totalPaidByIdx = new Map();
   for (const t of txs) {
     const idx = rollIdx(t.date.toISOString().slice(0, 10));
     const isSell = t.action === "Sell";
@@ -856,6 +879,13 @@ async function computePerformance(txs) {
       ? -((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0))
       : (t.amount ?? t.cost ?? 0);
     flowByIdx.set(idx, (flowByIdx.get(idx) || 0) + flow);
+    // "Net invested" chart line = buy Total paid − sell proceeds (Split rows excluded,
+    // and a Sell on the same day as a same-ticker Split is skipped as a split artifact)
+    const ni = isSell
+      ? (niSplitDays.has(t.ticker + "|" + t.date.toISOString().slice(0, 10)) ? 0
+        : -((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0)))
+      : t.action === "Split" ? 0 : (t.amount ?? 0);
+    totalPaidByIdx.set(idx, (totalPaidByIdx.get(idx) || 0) + ni);
     const dm = deltaByIdx.get(idx) || new Map();
     dm.set(t.ticker, (dm.get(t.ticker) || 0) + (isSell ? -(t.shares || 0) : (t.shares || 0)));
     deltaByIdx.set(idx, dm);
@@ -876,7 +906,7 @@ async function computePerformance(txs) {
   const benchShares = Object.fromEntries(BENCHMARKS.map(b => [b, 0]));
   const yearTWR = {}, etfYearTWR = Object.fromEntries(BENCHMARKS.map(b => [b, {}]));
   const xirrFlows = [], chart = [], dailyR = [], divBySym = {}, divByYear = {};
-  let twr = 1, prevV = 0, cumFlow = 0, ddIndex = 1, ddPeak = 1, maxDD = 0;
+  let twr = 1, prevV = 0, cumFlow = 0, cumTotalPaid = 0, ddIndex = 1, ddPeak = 1, maxDD = 0;
 
   for (let i = 0; i < days.length; i++) {
     const year = days[i].slice(0, 4);
@@ -888,6 +918,7 @@ async function computePerformance(txs) {
       for (const b of BENCHMARKS) { const p = aligned[b][i]; if (p) benchShares[b] += F / p; }
       xirrFlows.push({ date: new Date(days[i]), amount: -F });
     }
+    cumTotalPaid += totalPaidByIdx.get(i) || 0;
     const divs = divByIdx.get(i);
     if (divs) for (const dv of divs) {
       const sh = sharesNow.get(dv.sym) || 0;
@@ -919,7 +950,7 @@ async function computePerformance(txs) {
       }
     }
     if (i >= firstFlowIdx) chart.push({
-      d: days[i], v: V, inv: cumFlow,
+      d: days[i], v: V, inv: cumTotalPaid,
       qqq: benchShares.QQQ * (aligned.QQQ[i] || 0),
       voo: benchShares.VOO * (aligned.VOO[i] || 0),
     });
@@ -1276,7 +1307,7 @@ function updateCashSummary() {
   if (USDTHB) text += ` · ฿${fmtUSD(thb)} ≈ $${fmtUSD(thbInUsd)} at 1 USD = ${USDTHB.toFixed(2)} THB`;
   else if (thb) text += ` · THB not converted (exchange rate unavailable)`;
   el.textContent = text;
-  if (HOLDINGS.length) renderDonuts(HOLDINGS); // keep the CASH pie slice in sync
+  if (HOLDINGS.length) { renderDonuts(HOLDINGS); renderTagPie(); } // keep the CASH slices in sync
 }
 
 async function loadCash() {
@@ -1383,13 +1414,16 @@ async function loadTags() {
 // Color per tag: stable by tag order; "Untagged" is a neutral gray
 function tagColorOf(tag) {
   if (tag === "Untagged") return "#8b8b8b";
+  if (tag === "Cash") return "#c9a227"; // gold, distinct from the palette
   const i = allTags().indexOf(tag);
   return COLORS[Math.max(0, i) % COLORS.length];
 }
 
 function renderTagPie() {
   const filter = document.getElementById("tagFilter");
+  const cash = typeof getCashUSD === "function" ? getCashUSD() : 0;
   const tags = allTags();
+  if (cash > 0.005) tags.push("Cash"); // cash joins as its own tag/slice
   if (!filter) return;
   if (!tags.length) {
     filter.innerHTML = "";
@@ -1421,6 +1455,7 @@ function renderTagPie() {
     const mine = parseTags(TAGS[p.ticker]).filter(t => selected.has(t));
     if (mine.length) { const share = v / mine.length; mine.forEach(t => tagVal[t] = (tagVal[t] || 0) + share); }
   }
+  if (cash > 0.005 && selected.has("Cash")) tagVal["Cash"] = (tagVal["Cash"] || 0) + cash;
   const items = Object.entries(tagVal).map(([tag, value]) => ({ ticker: tag, value }));
   renderDonut("donutTag", "donutTagLegend", items, p => p.value, tagColorOf);
 }
@@ -1514,43 +1549,70 @@ function renderSim() {
   const price = +document.getElementById("simPrice").value || 0;
   let shares = +document.getElementById("simShares").value || 0;
   const amount = +document.getElementById("simAmount").value || 0;
-  // Derive shares from amount when shares not given
-  if (!shares && amount && price) shares = amount / price;
-  const buyValue = shares * price;
+  const feeInput = +document.getElementById("simFee").value || 0;
+  const feeUnit = document.getElementById("simFeeUnit").dataset.unit; // "$" or "%"
 
-  if (!ticker || !price || !shares) {
-    el.innerHTML = '<div class="panel"><div class="empty">Enter a ticker, price, and shares (or amount)</div></div>';
+  // buyValue = money that goes into the shares (excludes fee); feeAmount on top
+  let buyValue, feeAmount;
+  if (shares) {
+    buyValue = shares * price;
+    feeAmount = feeUnit === "%" ? buyValue * feeInput / 100 : feeInput;
+  } else if (amount && price) {
+    // Total paid includes the fee → back out the invested part, then shares
+    if (feeUnit === "%") { buyValue = amount / (1 + feeInput / 100); feeAmount = amount - buyValue; }
+    else { buyValue = amount - feeInput; feeAmount = feeInput; }
+    shares = price ? buyValue / price : 0;
+  } else { buyValue = 0; feeAmount = 0; }
+  const totalPaid = buyValue + feeAmount;
+
+  if (!ticker || !price || !(shares > 0) || buyValue <= 0) {
+    el.innerHTML = '<div class="panel"><div class="empty">Enter a ticker, price, and shares (or total paid)</div></div>';
     return;
   }
 
   const { map, total, cash } = currentPositionValues();
   const grandNow = total + cash;
   const existing = map[ticker] || 0;
+  // The buy is funded from cash: cash drops by Total paid; the portfolio total
+  // only changes by the fee (plus any shortfall you'd have to add as new money).
+  const newCash = Math.max(0, cash - totalPaid);
+  const shortfall = Math.max(0, totalPaid - cash);
   const newTickerValue = existing + buyValue;
-  const newGrand = grandNow + buyValue;
+  const newGrand = grandNow - feeAmount + shortfall;
   const pctBefore = grandNow ? existing / grandNow * 100 : 0;
   const pctAfter = newGrand ? newTickerValue / newGrand * 100 : 0;
 
-  // How every position's weight shifts after the buy (dilution)
+  // How every position's weight shifts after the buy (cash drops, ticker rises)
   const rows = [...HOLDINGS.map(p => [p.ticker, p.hasCur ? p.curValue : p.cost]),
     ...(cash > 0.005 ? [["CASH", cash]] : [])]
     .map(([t, v]) => {
-      const after = (t === ticker ? v + buyValue : v);
+      const after = t === "CASH" ? newCash : (t === ticker ? v + buyValue : v);
       return { t, before: grandNow ? v / grandNow * 100 : 0, after: newGrand ? after / newGrand * 100 : 0, isTarget: t === ticker };
     });
   if (!map[ticker]) rows.push({ t: ticker, before: 0, after: newGrand ? buyValue / newGrand * 100 : 0, isTarget: true, isNew: true });
   rows.sort((a, b) => b.after - a.after);
 
-  el.innerHTML = `
+  const warn = shortfall > 0.005
+    ? `<div class="sim-warn">⚠ Not enough cash — need $${fmtUSD(shortfall)} more (this buy costs $${fmtUSD(totalPaid)}, you have $${fmtUSD(cash)} cash)</div>`
+    : "";
+
+  el.innerHTML = warn + `
     <div class="cards">
       <div class="card"><div class="label">${ticker} weight after buy</div>
         <div class="value">${pctAfter.toFixed(2)}%</div>
         <div class="delta ${pctAfter >= pctBefore ? "pos" : "neg"}">was ${pctBefore.toFixed(2)}% · ${(pctAfter - pctBefore >= 0 ? "+" : "")}${(pctAfter - pctBefore).toFixed(2)} pts</div></div>
-      <div class="card"><div class="label">Buy value</div>
+      <div class="card"><div class="label">Invested</div>
         <div class="value">$${fmtUSD(buyValue)}</div>
         <div class="delta">${fmtSh(shares)} shares × $${fmtUSD(price)}</div></div>
-      <div class="card"><div class="label">${ticker} value after</div>
-        <div class="value">$${fmtUSD(newTickerValue)}</div></div>
+      <div class="card"><div class="label">Fee</div>
+        <div class="value">$${fmtUSD(feeAmount)}</div>
+        <div class="delta">${feeUnit === "%" ? feeInput + "% of invested" : "flat fee"}</div></div>
+      <div class="card"><div class="label">Total paid</div>
+        <div class="value">$${fmtUSD(totalPaid)}</div>
+        <div class="delta">invested + fee</div></div>
+      <div class="card"><div class="label">Cash after</div>
+        <div class="value ${shortfall > 0.005 ? "neg" : ""}">$${fmtUSD(newCash)}</div>
+        <div class="delta">was $${fmtUSD(cash)}</div></div>
       <div class="card"><div class="label">Portfolio total after</div>
         <div class="value">$${fmtUSD(newGrand)}</div>
         <div class="delta">was $${fmtUSD(grandNow)}</div></div>
@@ -1566,13 +1628,21 @@ function renderSim() {
         </tr>`).join("")}</tbody>
       </table>
       <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
-        Weights use live current value of each holding${cash > 0.005 ? " plus cash" : ""} as the base.
-        Adding this buy dilutes every other position's weight.
+        The buy is funded from your cash — cash drops by the total paid, so the portfolio total only changes by the fee.
+        Weights use each holding's live value${cash > 0.005 ? " plus cash" : ""} as the base.
       </div>
     </div>`;
 }
 
-["simTicker", "simPrice", "simShares", "simAmount"].forEach(id =>
+// Fee unit toggle ($ ⇄ %)
+document.getElementById("simFeeUnit").addEventListener("click", () => {
+  const btn = document.getElementById("simFeeUnit");
+  btn.dataset.unit = btn.dataset.unit === "$" ? "%" : "$";
+  btn.textContent = btn.dataset.unit;
+  renderSim();
+});
+
+["simTicker", "simPrice", "simShares", "simAmount", "simFee"].forEach(id =>
   document.getElementById(id).addEventListener("input", e => {
     // When picking an existing ticker, auto-fill its live price
     if (id === "simTicker") {
@@ -1607,42 +1677,94 @@ function renderTarget() {
   const grandNow = total + cash;
   const existing = map[ticker] || 0;
   const f = pct / 100;
-  const buyValue = (f * grandNow - existing) / (1 - f);
   const pctNow = grandNow ? existing / grandNow * 100 : 0;
+  const feeInput = +document.getElementById("tgtFee").value || 0;
+  const feeUnit = document.getElementById("tgtFeeUnit").dataset.unit; // "$" or "%"
 
-  if (buyValue <= 0.005) {
+  // Buy funded from cash → total only changes by fee (and any shortfall added).
+  // weightAfter(B) = (existing + B) / newGrand(B); solve = f by bisection (monotonic).
+  const feeOf = B => feeUnit === "%" ? B * feeInput / 100 : feeInput;
+  const newGrandOf = B => { const fee = feeOf(B); return grandNow - fee + Math.max(0, B + fee - cash); };
+  const weightOf = B => { const ng = newGrandOf(B); return ng > 0 ? (existing + B) / ng : 1; };
+
+  if (weightOf(0) >= f) {
     el.innerHTML = `<div class="panel"><div class="empty">
       ${ticker} is already ${pctNow.toFixed(2)}% of your portfolio — that's at or above your ${pct}% target,
       so no buy is needed (you'd have to <b>sell</b> to reduce it).
     </div></div>`;
     return;
   }
+  let lo = 0, hi = Math.max(grandNow, existing, 1) * 50 + 1000;
+  for (let i = 0; i < 100; i++) { const mid = (lo + hi) / 2; if (weightOf(mid) < f) lo = mid; else hi = mid; }
+  const buyValue = (lo + hi) / 2;
 
   const shares = buyValue / price;
+  const feeAmount = feeOf(buyValue);
+  const totalPaid = buyValue + feeAmount;
+  const newCash = Math.max(0, cash - totalPaid);
+  const shortfall = Math.max(0, totalPaid - cash);
   const newTickerValue = existing + buyValue;
-  const newGrand = grandNow + buyValue;
+  const newGrand = newGrandOf(buyValue);
 
-  el.innerHTML = `
+  // How every position's weight shifts (cash drops, ticker rises)
+  const rows = [...HOLDINGS.map(p => [p.ticker, p.hasCur ? p.curValue : p.cost]),
+    ...(cash > 0.005 ? [["CASH", cash]] : [])]
+    .map(([t, v]) => {
+      const after = t === "CASH" ? newCash : (t === ticker ? v + buyValue : v);
+      return { t, before: grandNow ? v / grandNow * 100 : 0, after: newGrand ? after / newGrand * 100 : 0, isTarget: t === ticker };
+    });
+  if (!map[ticker]) rows.push({ t: ticker, before: 0, after: newGrand ? buyValue / newGrand * 100 : 0, isTarget: true, isNew: true });
+  rows.sort((a, b) => b.after - a.after);
+
+  const warn = shortfall > 0.005
+    ? `<div class="sim-warn">⚠ Not enough cash — need $${fmtUSD(shortfall)} more (this buy costs $${fmtUSD(totalPaid)}, you have $${fmtUSD(cash)} cash)</div>`
+    : "";
+
+  el.innerHTML = warn + `
     <div class="cards">
       <div class="card"><div class="label">Need to buy</div>
         <div class="value">${fmtSh(shares)} shares</div>
         <div class="delta">$${fmtUSD(buyValue)} at $${fmtUSD(price)}</div></div>
       <div class="card"><div class="label">${ticker} weight</div>
         <div class="value pos">${pctNow.toFixed(2)}% → ${pct}%</div></div>
-      <div class="card"><div class="label">${ticker} value after</div>
-        <div class="value">$${fmtUSD(newTickerValue)}</div>
-        <div class="delta">was $${fmtUSD(existing)}</div></div>
+      <div class="card"><div class="label">Fee</div>
+        <div class="value">$${fmtUSD(feeAmount)}</div>
+        <div class="delta">${feeUnit === "%" ? feeInput + "% of invested" : "flat fee"}</div></div>
+      <div class="card"><div class="label">Total paid</div>
+        <div class="value">$${fmtUSD(totalPaid)}</div>
+        <div class="delta">invested + fee</div></div>
+      <div class="card"><div class="label">Cash after</div>
+        <div class="value ${shortfall > 0.005 ? "neg" : ""}">$${fmtUSD(newCash)}</div>
+        <div class="delta">was $${fmtUSD(cash)}</div></div>
       <div class="card"><div class="label">Portfolio total after</div>
         <div class="value">$${fmtUSD(newGrand)}</div>
         <div class="delta">was $${fmtUSD(grandNow)}</div></div>
     </div>
-    <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
-      Buying $${fmtUSD(buyValue)} of ${ticker} makes it exactly ${pct}% of the new $${fmtUSD(newGrand)} total
-      (the purchase grows the total too, which is why it's more than a naive ${pct}% of today's $${fmtUSD(grandNow)}).
+    <div class="panel table-wrap" style="margin-top:16px">
+      <table>
+        <thead><tr><th class="left">Ticker</th><th>Weight before</th><th>Weight after</th><th>Change</th></tr></thead>
+        <tbody>${rows.map(r => `<tr>
+          <td class="ticker left">${r.t}${r.isNew ? " (new)" : ""}</td>
+          <td>${r.before.toFixed(2)}%</td>
+          <td class="${r.isTarget ? "pos" : ""}">${r.after.toFixed(2)}%</td>
+          <td class="${r.after - r.before >= 0 ? "pos" : "neg"}">${(r.after - r.before >= 0 ? "+" : "")}${(r.after - r.before).toFixed(2)}</td>
+        </tr>`).join("")}</tbody>
+      </table>
+      <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
+        Buying $${fmtUSD(buyValue)} of ${ticker} makes it exactly ${pct}% of the new $${fmtUSD(newGrand)} total
+        (the purchase grows the total too, which is why it's more than a naive ${pct}% of today's $${fmtUSD(grandNow)}).
+      </div>
     </div>`;
 }
 
-["tgtTicker", "tgtPct", "tgtPrice"].forEach(id =>
+document.getElementById("tgtFeeUnit").addEventListener("click", () => {
+  const btn = document.getElementById("tgtFeeUnit");
+  btn.dataset.unit = btn.dataset.unit === "$" ? "%" : "$";
+  btn.textContent = btn.dataset.unit;
+  renderTarget();
+});
+
+["tgtTicker", "tgtPct", "tgtPrice", "tgtFee"].forEach(id =>
   document.getElementById(id).addEventListener("input", e => {
     if (id === "tgtTicker") {
       const t = e.target.value.trim().toUpperCase();
