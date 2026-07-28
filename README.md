@@ -3,8 +3,8 @@
 A retro pixel-game-themed web app for tracking your stock portfolio. Upload a CSV of
 your trades and get live prices from Yahoo Finance, holdings with unrealized P/L,
 allocation pie charts, a GitHub-style investment activity heatmap, cash tracking in
-USD + THB, and professional performance analytics (TWR / MWR, risk stats, dividends)
-benchmarked against QQQ and VOO.
+USD + THB, per-ticker notes & tags, a position-sizing simulator, and professional
+performance analytics (TWR / MWR, risk stats, dividends) benchmarked against QQQ and VOO.
 
 Built for Google Sheets CSV exports with **Thai-language headers and dates**
 (e.g. `31/กรกฎาคม/2023`), but generic English CSVs work too. Explanations on the
@@ -17,30 +17,42 @@ Performance tab are written in Thai.
   - Thai month names (มกราคม–ธันวาคม) and Buddhist-era years supported
   - Google Sheets exports with extra summary columns are handled automatically
   - Actions: `Buy`, `Sell`, `Split`
+- **Add / edit / delete transactions** in the UI — a form with all fields; **Invested**
+  auto-computes as `Total paid − Fee`. Changes save to `data/transactions.json` and
+  recompute everything.
 - **Live prices** — current value and unrealized P/L from Yahoo Finance quotes
   (with automatic fallback to CSV snapshot values when the server is unavailable)
-- **Summary cards** (always visible): current value, net invested (buy cost + fees −
-  sells), and unrealized P/L in $ and %
+- **Summary cards** (always visible): current value, **Net invested** (buys − sells),
+  and unrealized P/L in $ and %
 - **Two themes** — a dark pixel-arcade theme and a light "creamy" theme, switchable
-  with the toggle on the left edge; choice is remembered
+  with the toggle on the left edge (with sun/moon pixel icons); choice is remembered
+- **Pixel UI** — hand-drawn pixel icons (title, refresh, sort, edit/delete), a blinking
+  `►` menu cursor on the active tab and hovered rows, Press Start 2P + VT323 fonts,
+  hard drop shadows, CRT scanlines
 
 ### Activity tab
 - **Investment heatmap** — GitHub contributions-style pixel grid of **buys** per day
   (sells and split re-adds excluded), one pixel per day, green intensity = USD invested,
   year selector buttons, hover tooltip with the exact amount
-- **Transactions table** — filterable (ticker, action, free-text note search) and
-  sortable, with price / shares / amount / fee / cost / note columns
+- **Transactions table** — add/edit/delete rows; filter (ticker, action, note search);
+  **click headers to sort**, **drag headers to reorder** (layout remembered). Columns:
+  Date, Ticker, Action, Price, Shares, Total paid, Fee, Invested, Note, Actions
 
 ### Holdings tab
-- **Holdings table** — price with day change, shares, current value, avg cost, cost
-  basis, unrealized P/L ($ and %); drag column headers to reorder (layout remembered)
-- **Cash** — enter USD and THB balances; THB is converted at the live exchange rate
-  and the total is shown. Saved to `data/cash.json`
-- **Allocation pies** — by cost and by current price, slices sorted by %, each ticker
-  (plus a **CASH** slice) toggleable via checkboxes
+- **Holdings table** — price with day change, shares, current value, avg invested/share,
+  invested, unrealized P/L ($ and %), and an editable **Tags** column. Click headers to
+  sort, drag to reorder (remembered).
+- **Cash** — enter USD and THB balances; THB is converted at the live exchange rate.
+  Saved to `data/cash.json`
+- **Allocation pies** — by invested, by current price, and **by tag**, slices sorted by
+  %, with a total in the donut center. Each ticker (plus a gold **CASH** slice) is
+  toggleable via checkboxes; the tag pie normalizes the selected tags to 100%.
+- **Notes per ticker** — free-text note for each holding, saved to `data/note.json`
+- **Tags per ticker** — add/edit/delete tags inline in the Tags column (comma-separated),
+  saved to `data/tag.json`; drive the "Allocation by tag" chart
 
 ### Performance tab
-- **Portfolio value over time** — line chart of your portfolio vs net invested vs
+- **Portfolio value over time** — line chart of your portfolio vs Net invested vs
   mirrored QQQ/VOO, with a range selector (All / YTD / 6M / 3M / specific year),
   hover cursor + dots, and a day/month/year x-axis
 - **Overall returns** — MWR (money-weighted, XIRR, annualized) and TWR (time-weighted,
@@ -54,13 +66,23 @@ Performance tab are written in Thai.
   breakdown and grand total
 - All explanatory notes on this tab are in **Thai**
 
+### Simulate tab
+Position-sizing calculator with two modes (toggle at the top):
+- **New buy → weight** — enter ticker + price + shares (or Total paid) + fee; see the
+  resulting portfolio weight and a full before/after dilution table
+- **Target weight → buy** — enter ticker + target % + price + fee; it solves how many
+  shares / dollars you need to buy to hit that weight
+- **Fee** input toggles between **% or $**; **Invested + Fee = Total paid** is shown
+- Purchases are **funded from your cash** — cash drops by Total paid, the portfolio
+  total only changes by the fee. If the buy exceeds your cash, it warns how much more
+  you'd need.
+
 ### Persistence
-- Parsed transactions → `data/transactions.json`, restored automatically on next visit
-  (snapshot fields `curValue`/`pl` are stripped before saving)
-- Cash balances → `data/cash.json`
+- Transactions → `data/transactions.json` (restored on next visit)
+- Cash → `data/cash.json` · Notes → `data/note.json` · Tags → `data/tag.json`
 - Historical price series → cached in `data/history/` for 12 hours
-- UI preferences (theme, column order, pie filter, chart range, heatmap year, active
-  tab) are remembered in the browser via localStorage
+- UI preferences (theme, column order & sort, pie/tag filters, chart range, sim mode,
+  active tab) are remembered in the browser via localStorage
 
 ## Getting started
 
@@ -83,7 +105,7 @@ PORT=8080 npm start
 
 Then open the app, drop your CSV on the upload zone, and you're done.
 The page can also be opened directly as a file (no server) — everything works except
-live prices, cash persistence, and the Performance tab, which need the local server.
+live prices, persistence, and the Performance/Simulate tabs, which need the local server.
 
 ## CSV format
 
@@ -97,11 +119,13 @@ Only **date**, **ticker**, and **action** are required; everything else is optio
 | Action *(required)* | `Action`, `Side`, `Type` — values `Buy` / `Sell` / `Split` |
 | Price | `Price`, `ราคาตอนที่ซื้อ/ขาย (USD)` |
 | Shares | `Shares`, `Qty`, `Quantity`, `จำนวนหุ้น` |
-| Amount | `Amount`, `ราคาที่จ่าย (USD)` |
+| Total paid | `Amount`, `Total paid`, `ราคาที่จ่าย (USD)` |
 | Fee | `Fee`, `Commission`, `ค่าธรรมเนียม (USD)` |
-| Cost | `Cost`, `ต้นทุน (USD)` |
-| Current value | `Current value`, `มูลค่าปัจจุบัน (USD)` — snapshot fallback only |
+| Invested | `Cost`, `Invested`, `ต้นทุน (USD)` |
 | Note | `Note`, `Memo`, `หมายเหตุ` |
+
+> The UI labels the `Amount` field **Total paid** and the `Cost` field **Invested**, but
+> the parser still accepts the original header names for compatibility.
 
 Dates accept `DD/MM/YYYY`, `YYYY-MM-DD`, English month names, and Thai month
 names with Buddhist-era years (e.g. `31/กรกฎาคม/2566`).
@@ -110,13 +134,15 @@ names with Buddhist-era years (e.g. `31/กรกฎาคม/2566`).
 
 ```
 portfolio-tracker/
-├── index.html          # page structure (tabs, tables, charts)
+├── index.html          # page structure (tabs, tables, charts, forms)
 ├── css/styles.css      # pixel + creamy themes (palettes in :root / body.theme-b)
-├── js/app.js           # CSV parsing, portfolio math, rendering, performance metrics
+├── js/app.js           # CSV parsing, portfolio math, rendering, performance, simulator
 ├── server.js           # Express server: static files + API
-├── data/               # saved portfolio, cash, price cache — gitignored
+├── data/               # saved portfolio, cash, notes, tags, price cache — gitignored
 │   ├── transactions.json
 │   ├── cash.json
+│   ├── note.json
+│   ├── tag.json
 │   └── history/<SYM>.json
 ├── csv/                # your CSV exports (gitignored)
 └── package.json
@@ -128,34 +154,42 @@ The Express server ([server.js](server.js)) exposes:
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/quotes?symbols=VOO,MSFT` | Live quotes from Yahoo Finance. Tries the `yahoo-finance2` library first, falls back to Yahoo's public chart endpoint if the quote API is rate-limited. Also serves the `THB=X` exchange rate. |
+| `GET /api/quotes?symbols=VOO,MSFT` | Live quotes from Yahoo Finance (library first, public chart endpoint as fallback when rate-limited). Also serves the `THB=X` exchange rate. |
 | `GET /api/history?symbol=VOO&from=2023-07-24` | Daily dividend/split-adjusted closes + dividend events since `from`, cached in `data/history/` for 12 hours. |
 | `GET` / `POST /api/transactions` | Load / save the parsed portfolio (`data/transactions.json`). Snapshot fields (`curValue`, `pl`) are stripped on save. |
 | `GET` / `POST /api/cash` | Load / save cash balances (`data/cash.json`, `{ USD, THB }`). |
+| `GET` / `POST /api/notes` | Load / save per-ticker notes (`data/note.json`, `{ TICKER: "note" }`). |
+| `GET` / `POST /api/tags` | Load / save per-ticker tags (`data/tag.json`, `{ TICKER: "tag1, tag2" }`). |
 
 ## How the numbers are calculated
 
-- **Cost basis** per ticker = Σ cost of buys − Σ cost of sells (splits carry cost over)
-- **Net invested** = buy amounts (fees included) − estimated sell proceeds
+- **Invested (cost basis)** per ticker = Σ Invested of buys − Σ Invested of sells
+  (splits carry the basis over)
+- **Net invested** (summary card & chart line) = Σ Buy **Total paid** − Σ real **Sell
+  proceeds**. Split rows are excluded, and a Sell sharing its day and ticker with a
+  Split is treated as a split artifact and also skipped. Sell proceeds are estimated as
+  `price × shares` (the source sheet doesn't record actual proceeds).
 - **Current value** = live price × shares held
-- **Unrealized P/L** = current value − cost basis (open positions only; realized gains
+- **Unrealized P/L** = current value − invested (open positions only; realized gains
   from past sells are not included)
 - **TWR** = daily-linked growth factors `V_t / (V_{t-1} + flow_t)` over every trading
   day since the first purchase; yearly figures link only that year's days
 - **MWR** = XIRR over dated cash flows (buys negative, sell proceeds positive, today's
   portfolio value terminal), solved by bisection
 - **Benchmarks** mirror every cash flow into QQQ/VOO at that day's adjusted close —
-  sells included — so all three portfolios see identical deposits and withdrawals
+  all sells included — so the QQQ/VOO comparison stays a fair like-for-like
 - **Risk**: max drawdown = worst peak-to-bottom drop of the deposit-neutral TWR index;
   volatility = stdev of daily returns × √252
 - **Dividends** = shares held on each ex-dividend date × dividend per share (from Yahoo
   history); shown separately because the return figures already include dividends via
   adjusted prices
+- **Simulator** funds a buy from cash: cash drops by Total paid, so the portfolio total
+  only shrinks by the fee (or grows by any shortfall you'd have to add). Target-weight
+  mode solves the required buy by bisection.
 
-**Approximations:** sell proceeds are estimated as `price × shares` (the source sheet
-doesn't record them); positions held through a stock split are valued approximately
-before the split date, since Yahoo's history is retroactively split-adjusted. Weekend
-trades roll to the next trading session.
+**Approximations:** sell proceeds are estimated as `price × shares`; positions held
+through a stock split are valued approximately before the split date (Yahoo's history is
+retroactively split-adjusted). Weekend trades roll to the next trading session.
 
 ## Themes
 
@@ -168,8 +202,8 @@ Two palettes, toggled by the switch on the left edge (remembered in localStorage
 Both use Press Start 2P + VT323 fonts, hard drop shadows, and a CRT scanline overlay.
 Theme variables live in `:root` (dark) and `body.theme-b` (creamy) in
 [css/styles.css](css/styles.css); the chart/pie color sets are in `PIE_COLORS` /
-`CHART_COLORS` in [js/app.js](js/app.js). Thai text falls back to the system font,
-since the pixel fonts don't include Thai glyphs.
+`CHART_COLORS` in [js/app.js](js/app.js). Cash always uses gold (`#c9a227`). Thai text
+falls back to the system font, since the pixel fonts don't include Thai glyphs.
 
 ## Privacy
 
