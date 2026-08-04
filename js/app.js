@@ -1542,238 +1542,249 @@ function currentPositionValues() {
   return { map, total, cash };
 }
 
-function renderSim() {
-  const el = document.getElementById("simResult");
-  if (!el) return;
-  const ticker = (document.getElementById("simTicker").value || "").trim().toUpperCase();
-  const price = +document.getElementById("simPrice").value || 0;
-  let shares = +document.getElementById("simShares").value || 0;
-  const amount = +document.getElementById("simAmount").value || 0;
-  const feeInput = +document.getElementById("simFee").value || 0;
-  const feeUnit = document.getElementById("simFeeUnit").dataset.unit; // "$" or "%"
+// ---- Multi-ticker simulator: dynamic input rows per mode ----
+let SIM_SEQ = 0;
+const newBuyRow = () => ({ id: "b" + (SIM_SEQ++), ticker: "", price: "", shares: "", amount: "", fee: "0", feeUnit: "$" });
+const newTgtRow = () => ({ id: "t" + (SIM_SEQ++), ticker: "", pct: "", price: "", fee: "0", feeUnit: "$" });
+const BUY_ROWS = [newBuyRow()];
+const TGT_ROWS = [newTgtRow()];
 
-  // buyValue = money that goes into the shares (excludes fee); feeAmount on top
+function feeCell(r) {
+  return `<label>Fee<span class="fee-field">
+    <input data-f="fee" type="number" step="any" min="0" value="${escAttr(r.fee)}">
+    <button type="button" class="fee-unit" data-f="feeUnit" title="Toggle % / $">${r.feeUnit}</button></span></label>`;
+}
+function buyRowHTML(r, removable) {
+  return `<div class="sim-row" data-id="${r.id}">
+    <label>Ticker<input list="simTickerList" data-f="ticker" type="text" value="${escAttr(r.ticker)}" placeholder="VOO"></label>
+    <label>Buy price<input data-f="price" type="number" step="0.01" min="0" value="${escAttr(r.price)}" placeholder="0.00"></label>
+    <label>Shares<input data-f="shares" type="number" step="0.0001" min="0" value="${escAttr(r.shares)}" placeholder="0.000"></label>
+    <label>or Total paid<input data-f="amount" type="number" step="0.01" min="0" value="${escAttr(r.amount)}" placeholder="0.00"></label>
+    ${feeCell(r)}
+    ${removable ? `<button type="button" class="sim-row-del" title="Remove ticker">✕</button>` : ""}
+  </div>`;
+}
+function tgtRowHTML(r, removable) {
+  return `<div class="sim-row" data-id="${r.id}">
+    <label>Ticker<input list="simTickerList" data-f="ticker" type="text" value="${escAttr(r.ticker)}" placeholder="VOO"></label>
+    <label>Target %<input data-f="pct" type="number" step="0.1" min="0" max="100" value="${escAttr(r.pct)}" placeholder="25"></label>
+    <label>Buy price<input data-f="price" type="number" step="0.01" min="0" value="${escAttr(r.price)}" placeholder="0.00"></label>
+    ${feeCell(r)}
+    ${removable ? `<button type="button" class="sim-row-del" title="Remove ticker">✕</button>` : ""}
+  </div>`;
+}
+function renderBuyRows() { document.getElementById("buyRows").innerHTML = BUY_ROWS.map(r => buyRowHTML(r, BUY_ROWS.length > 1)).join(""); }
+function renderTgtRows() { document.getElementById("tgtRows").innerHTML = TGT_ROWS.map(r => tgtRowHTML(r, TGT_ROWS.length > 1)).join(""); }
+
+// Live current value per ticker + cash (denominator base)
+function computeBuyRow(row) {
+  const price = +row.price || 0;
+  let shares = +row.shares || 0;
+  const amount = +row.amount || 0;
+  const feeInput = +row.fee || 0, unit = row.feeUnit;
   let buyValue, feeAmount;
-  if (shares) {
-    buyValue = shares * price;
-    feeAmount = feeUnit === "%" ? buyValue * feeInput / 100 : feeInput;
-  } else if (amount && price) {
-    // Total paid includes the fee → back out the invested part, then shares
-    if (feeUnit === "%") { buyValue = amount / (1 + feeInput / 100); feeAmount = amount - buyValue; }
+  if (shares) { buyValue = shares * price; feeAmount = unit === "%" ? buyValue * feeInput / 100 : feeInput; }
+  else if (amount && price) {
+    if (unit === "%") { buyValue = amount / (1 + feeInput / 100); feeAmount = amount - buyValue; }
     else { buyValue = amount - feeInput; feeAmount = feeInput; }
     shares = price ? buyValue / price : 0;
   } else { buyValue = 0; feeAmount = 0; }
-  const totalPaid = buyValue + feeAmount;
+  return { ticker: (row.ticker || "").trim().toUpperCase(), price, shares, buyValue, feeAmount, totalPaid: buyValue + feeAmount };
+}
 
-  if (!ticker || !price || !(shares > 0) || buyValue <= 0) {
+// Shared dilution-table + cards renderer given per-ticker buy values
+function simDilution(buyByTicker, map, grandNow, newGrand, cash, newCash) {
+  const rows = [...HOLDINGS.map(p => [p.ticker, p.hasCur ? p.curValue : p.cost]),
+    ...(cash > 0.005 ? [["CASH", cash]] : [])]
+    .map(([t, v]) => {
+      const after = t === "CASH" ? newCash : v + (buyByTicker[t] || 0);
+      return { t, before: grandNow ? v / grandNow * 100 : 0, after: newGrand ? after / newGrand * 100 : 0, isTarget: !!buyByTicker[t] };
+    });
+  for (const t in buyByTicker) if (!map[t] && t !== "CASH")
+    rows.push({ t, before: 0, after: newGrand ? buyByTicker[t] / newGrand * 100 : 0, isTarget: true, isNew: true });
+  rows.sort((a, b) => b.after - a.after);
+  return `<div class="panel table-wrap" style="margin-top:16px">
+      <table>
+        <thead><tr><th class="left">Ticker</th><th>Weight before</th><th>Weight after</th><th>Change</th></tr></thead>
+        <tbody>${rows.map(r => `<tr>
+          <td class="ticker left">${r.t}${r.isNew ? " (new)" : ""}</td>
+          <td>${r.before.toFixed(2)}%</td>
+          <td class="${r.isTarget ? "pos" : ""}">${r.after.toFixed(2)}%</td>
+          <td class="${r.after - r.before >= 0 ? "pos" : "neg"}">${(r.after - r.before >= 0 ? "+" : "")}${(r.after - r.before).toFixed(2)}</td>
+        </tr>`).join("")}</tbody>
+      </table>
+      <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
+        Buys are funded from your cash — cash drops by the total paid, so the portfolio total only changes by the fees.
+      </div>
+    </div>`;
+}
+
+function renderSim() {
+  const el = document.getElementById("simResult");
+  if (!el) return;
+  const { map, total, cash } = currentPositionValues();
+  const grandNow = total + cash;
+
+  const buys = BUY_ROWS.map(computeBuyRow).filter(b => b.ticker && b.price > 0 && b.shares > 0 && b.buyValue > 0);
+  if (!buys.length) {
     el.innerHTML = '<div class="panel"><div class="empty">Enter a ticker, price, and shares (or total paid)</div></div>';
     return;
   }
 
-  const { map, total, cash } = currentPositionValues();
-  const grandNow = total + cash;
-  const existing = map[ticker] || 0;
-  // The buy is funded from cash: cash drops by Total paid; the portfolio total
-  // only changes by the fee (plus any shortfall you'd have to add as new money).
-  const newCash = Math.max(0, cash - totalPaid);
-  const shortfall = Math.max(0, totalPaid - cash);
-  const newTickerValue = existing + buyValue;
-  const newGrand = grandNow - feeAmount + shortfall;
-  const pctBefore = grandNow ? existing / grandNow * 100 : 0;
-  const pctAfter = newGrand ? newTickerValue / newGrand * 100 : 0;
-
-  // How every position's weight shifts after the buy (cash drops, ticker rises)
-  const rows = [...HOLDINGS.map(p => [p.ticker, p.hasCur ? p.curValue : p.cost]),
-    ...(cash > 0.005 ? [["CASH", cash]] : [])]
-    .map(([t, v]) => {
-      const after = t === "CASH" ? newCash : (t === ticker ? v + buyValue : v);
-      return { t, before: grandNow ? v / grandNow * 100 : 0, after: newGrand ? after / newGrand * 100 : 0, isTarget: t === ticker };
-    });
-  if (!map[ticker]) rows.push({ t: ticker, before: 0, after: newGrand ? buyValue / newGrand * 100 : 0, isTarget: true, isNew: true });
-  rows.sort((a, b) => b.after - a.after);
+  const buyByTicker = {};
+  let totInvested = 0, totFee = 0, totPaid = 0;
+  for (const b of buys) {
+    buyByTicker[b.ticker] = (buyByTicker[b.ticker] || 0) + b.buyValue;
+    totInvested += b.buyValue; totFee += b.feeAmount; totPaid += b.totalPaid;
+  }
+  const newCash = Math.max(0, cash - totPaid);
+  const shortfall = Math.max(0, totPaid - cash);
+  const newGrand = grandNow - totFee + shortfall;
 
   const warn = shortfall > 0.005
-    ? `<div class="sim-warn">⚠ Not enough cash — need $${fmtUSD(shortfall)} more (this buy costs $${fmtUSD(totalPaid)}, you have $${fmtUSD(cash)} cash)</div>`
+    ? `<div class="sim-warn">⚠ Not enough cash — need $${fmtUSD(shortfall)} more (these buys cost $${fmtUSD(totPaid)}, you have $${fmtUSD(cash)} cash)</div>`
     : "";
 
   el.innerHTML = warn + `
     <div class="cards">
-      <div class="card"><div class="label">${ticker} weight after buy</div>
-        <div class="value">${pctAfter.toFixed(2)}%</div>
-        <div class="delta ${pctAfter >= pctBefore ? "pos" : "neg"}">was ${pctBefore.toFixed(2)}% · ${(pctAfter - pctBefore >= 0 ? "+" : "")}${(pctAfter - pctBefore).toFixed(2)} pts</div></div>
-      <div class="card"><div class="label">Invested</div>
-        <div class="value">$${fmtUSD(buyValue)}</div>
-        <div class="delta">${fmtSh(shares)} shares × $${fmtUSD(price)}</div></div>
-      <div class="card"><div class="label">Fee</div>
-        <div class="value">$${fmtUSD(feeAmount)}</div>
-        <div class="delta">${feeUnit === "%" ? feeInput + "% of invested" : "flat fee"}</div></div>
-      <div class="card"><div class="label">Total paid</div>
-        <div class="value">$${fmtUSD(totalPaid)}</div>
-        <div class="delta">invested + fee</div></div>
-      <div class="card"><div class="label">Cash after</div>
-        <div class="value ${shortfall > 0.005 ? "neg" : ""}">$${fmtUSD(newCash)}</div>
-        <div class="delta">was $${fmtUSD(cash)}</div></div>
-      <div class="card"><div class="label">Portfolio total after</div>
-        <div class="value">$${fmtUSD(newGrand)}</div>
-        <div class="delta">was $${fmtUSD(grandNow)}</div></div>
-    </div>
-    <div class="panel table-wrap" style="margin-top:16px">
-      <table>
-        <thead><tr><th class="left">Ticker</th><th>Weight before</th><th>Weight after</th><th>Change</th></tr></thead>
-        <tbody>${rows.map(r => `<tr>
-          <td class="ticker left">${r.t}${r.isNew ? " (new)" : ""}</td>
-          <td>${r.before.toFixed(2)}%</td>
-          <td class="${r.isTarget ? "pos" : ""}">${r.after.toFixed(2)}%</td>
-          <td class="${r.after - r.before >= 0 ? "pos" : "neg"}">${(r.after - r.before >= 0 ? "+" : "")}${(r.after - r.before).toFixed(2)}</td>
-        </tr>`).join("")}</tbody>
-      </table>
-      <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
-        The buy is funded from your cash — cash drops by the total paid, so the portfolio total only changes by the fee.
-        Weights use each holding's live value${cash > 0.005 ? " plus cash" : ""} as the base.
-      </div>
-    </div>`;
+      <div class="card"><div class="label">Tickers bought</div><div class="value">${Object.keys(buyByTicker).length}</div></div>
+      <div class="card"><div class="label">Total invested</div><div class="value">$${fmtUSD(totInvested)}</div></div>
+      <div class="card"><div class="label">Total fee</div><div class="value">$${fmtUSD(totFee)}</div></div>
+      <div class="card"><div class="label">Total paid</div><div class="value">$${fmtUSD(totPaid)}</div><div class="delta">invested + fee</div></div>
+      <div class="card"><div class="label">Cash after</div><div class="value ${shortfall > 0.005 ? "neg" : ""}">$${fmtUSD(newCash)}</div><div class="delta">was $${fmtUSD(cash)}</div></div>
+      <div class="card"><div class="label">Portfolio total after</div><div class="value">$${fmtUSD(newGrand)}</div><div class="delta">was $${fmtUSD(grandNow)}</div></div>
+    </div>` + simDilution(buyByTicker, map, grandNow, newGrand, cash, newCash);
 }
 
-// Fee unit toggle ($ ⇄ %)
-document.getElementById("simFeeUnit").addEventListener("click", () => {
-  const btn = document.getElementById("simFeeUnit");
-  btn.dataset.unit = btn.dataset.unit === "$" ? "%" : "$";
-  btn.textContent = btn.dataset.unit;
-  renderSim();
-});
-
-["simTicker", "simPrice", "simShares", "simAmount", "simFee"].forEach(id =>
-  document.getElementById(id).addEventListener("input", e => {
-    // When picking an existing ticker, auto-fill its live price
-    if (id === "simTicker") {
-      const t = e.target.value.trim().toUpperCase();
-      const q = QUOTES[t];
-      if (q && q.price != null && !document.getElementById("simPrice").value)
-        document.getElementById("simPrice").value = q.price.toFixed(2);
+// Bind dynamic rows: input updates the model + recomputes; buttons toggle fee unit / remove
+function bindSimRows(containerId, ROWS, renderRows, recompute) {
+  const c = document.getElementById(containerId);
+  c.addEventListener("input", e => {
+    const rowEl = e.target.closest(".sim-row"); if (!rowEl) return;
+    const row = ROWS.find(r => r.id === rowEl.dataset.id); if (!row) return;
+    const f = e.target.dataset.f; if (!f) return;
+    row[f] = e.target.value;
+    if (f === "ticker") {
+      const q = QUOTES[e.target.value.trim().toUpperCase()];
+      const priceInput = rowEl.querySelector('[data-f="price"]');
+      if (q && q.price != null && !priceInput.value) { priceInput.value = q.price.toFixed(2); row.price = priceInput.value; }
     }
-    renderSim();
-  }));
+    recompute();
+  });
+  c.addEventListener("click", e => {
+    const unit = e.target.closest(".fee-unit");
+    if (unit) {
+      const row = ROWS.find(r => r.id === unit.closest(".sim-row").dataset.id);
+      row.feeUnit = row.feeUnit === "$" ? "%" : "$";
+      unit.textContent = row.feeUnit;
+      recompute();
+      return;
+    }
+    const del = e.target.closest(".sim-row-del");
+    if (del && ROWS.length > 1) {
+      const idx = ROWS.findIndex(r => r.id === del.closest(".sim-row").dataset.id);
+      if (idx >= 0) { ROWS.splice(idx, 1); renderRows(); recompute(); }
+    }
+  });
+}
+bindSimRows("buyRows", BUY_ROWS, renderBuyRows, renderSim);
+document.getElementById("buyAddRow").addEventListener("click", () => { BUY_ROWS.push(newBuyRow()); renderBuyRows(); renderSim(); });
 
-// Reverse solver: how much to buy so a ticker reaches a target weight of the portfolio.
-// Buying $B raises both the ticker value and the total: (existing + B)/(total + B) = f
-//   → B = (f·total − existing) / (1 − f)
+// Multi-ticker reverse solver: how much to buy so each ticker reaches its target %.
+// Buys are funded from cash, so the total is ~conserved (minus fees); we iterate on the
+// shared newGrand: B_i = f_i·newGrand − existing_i, fees fed back until it settles.
 function renderTarget() {
   const el = document.getElementById("tgtResult");
   if (!el) return;
-  const ticker = (document.getElementById("tgtTicker").value || "").trim().toUpperCase();
-  const pct = +document.getElementById("tgtPct").value;
-  const price = +document.getElementById("tgtPrice").value || 0;
+  const { map, total, cash } = currentPositionValues();
+  const grandNow = total + cash;
 
-  if (!ticker || !(pct > 0) || !price) {
+  const targets = TGT_ROWS.map(r => ({
+    ticker: (r.ticker || "").trim().toUpperCase(), pct: +r.pct, price: +r.price || 0,
+    feeInput: +r.fee || 0, unit: r.feeUnit,
+  })).filter(t => t.ticker && t.pct > 0 && t.price > 0);
+
+  if (!targets.length) {
     el.innerHTML = '<div class="panel"><div class="empty">Enter a ticker, target %, and buy price</div></div>';
     return;
   }
-  if (pct >= 100) {
-    el.innerHTML = '<div class="panel"><div class="empty">Target must be under 100% — you can\'t out-buy the rest of the portfolio to reach 100%.</div></div>';
+  const sumPct = targets.reduce((s, t) => s + t.pct, 0);
+  if (sumPct >= 100) {
+    el.innerHTML = '<div class="panel"><div class="empty">Combined targets must be under 100% — you can\'t out-buy the rest of the portfolio.</div></div>';
     return;
   }
+  targets.forEach(t => { t.existing = map[t.ticker] || 0; t.f = t.pct / 100; });
 
-  const { map, total, cash } = currentPositionValues();
-  const grandNow = total + cash;
-  const existing = map[ticker] || 0;
-  const f = pct / 100;
-  const pctNow = grandNow ? existing / grandNow * 100 : 0;
-  const feeInput = +document.getElementById("tgtFee").value || 0;
-  const feeUnit = document.getElementById("tgtFeeUnit").dataset.unit; // "$" or "%"
+  // Iterate the shared total until it converges. delta_i = f_i·newGrand − existing_i
+  // is SIGNED: positive = buy, negative = sell (rebalance funded through cash).
+  let newGrand = grandNow, D = targets.map(() => 0), feeA = targets.map(() => 0), netOut = 0, totFee = 0, shortfall = 0;
+  for (let iter = 0; iter < 60; iter++) {
+    D = targets.map(t => t.f * newGrand - t.existing);
+    feeA = targets.map((t, i) => Math.abs(D[i]) <= 0.005 ? 0 : (t.unit === "%" ? Math.abs(D[i]) * t.feeInput / 100 : t.feeInput));
+    totFee = feeA.reduce((s, x) => s + x, 0);
+    netOut = D.reduce((s, x) => s + x, 0) + totFee;   // buys − sell proceeds + fees
+    shortfall = Math.max(0, netOut - cash);
+    newGrand = grandNow - totFee + shortfall;
+  }
+  const plan = targets.map((t, i) => ({
+    ...t, D: D[i], fee: feeA[i], shares: t.price ? Math.abs(D[i]) / t.price : 0,
+    act: Math.abs(D[i]) <= 0.005 ? "hold" : (D[i] > 0 ? "buy" : "sell"),
+  }));
+  const deltaByTicker = {};
+  let totBuy = 0, totSell = 0;
+  for (const p of plan) if (p.act !== "hold") {
+    deltaByTicker[p.ticker] = (deltaByTicker[p.ticker] || 0) + p.D;
+    if (p.D > 0) totBuy += p.D; else totSell += -p.D;
+  }
 
-  // Buy funded from cash → total only changes by fee (and any shortfall added).
-  // weightAfter(B) = (existing + B) / newGrand(B); solve = f by bisection (monotonic).
-  const feeOf = B => feeUnit === "%" ? B * feeInput / 100 : feeInput;
-  const newGrandOf = B => { const fee = feeOf(B); return grandNow - fee + Math.max(0, B + fee - cash); };
-  const weightOf = B => { const ng = newGrandOf(B); return ng > 0 ? (existing + B) / ng : 1; };
-
-  if (weightOf(0) >= f) {
-    el.innerHTML = `<div class="panel"><div class="empty">
-      ${ticker} is already ${pctNow.toFixed(2)}% of your portfolio — that's at or above your ${pct}% target,
-      so no buy is needed (you'd have to <b>sell</b> to reduce it).
-    </div></div>`;
+  if (!Object.keys(deltaByTicker).length) {
+    el.innerHTML = '<div class="panel"><div class="empty">Every ticker is already at its target weight — nothing to trade.</div></div>';
     return;
   }
-  let lo = 0, hi = Math.max(grandNow, existing, 1) * 50 + 1000;
-  for (let i = 0; i < 100; i++) { const mid = (lo + hi) / 2; if (weightOf(mid) < f) lo = mid; else hi = mid; }
-  const buyValue = (lo + hi) / 2;
-
-  const shares = buyValue / price;
-  const feeAmount = feeOf(buyValue);
-  const totalPaid = buyValue + feeAmount;
-  const newCash = Math.max(0, cash - totalPaid);
-  const shortfall = Math.max(0, totalPaid - cash);
-  const newTickerValue = existing + buyValue;
-  const newGrand = newGrandOf(buyValue);
-
-  // How every position's weight shifts (cash drops, ticker rises)
-  const rows = [...HOLDINGS.map(p => [p.ticker, p.hasCur ? p.curValue : p.cost]),
-    ...(cash > 0.005 ? [["CASH", cash]] : [])]
-    .map(([t, v]) => {
-      const after = t === "CASH" ? newCash : (t === ticker ? v + buyValue : v);
-      return { t, before: grandNow ? v / grandNow * 100 : 0, after: newGrand ? after / newGrand * 100 : 0, isTarget: t === ticker };
-    });
-  if (!map[ticker]) rows.push({ t: ticker, before: 0, after: newGrand ? buyValue / newGrand * 100 : 0, isTarget: true, isNew: true });
-  rows.sort((a, b) => b.after - a.after);
+  const newCash = Math.max(0, cash - netOut);
 
   const warn = shortfall > 0.005
-    ? `<div class="sim-warn">⚠ Not enough cash — need $${fmtUSD(shortfall)} more (this buy costs $${fmtUSD(totalPaid)}, you have $${fmtUSD(cash)} cash)</div>`
+    ? `<div class="sim-warn">⚠ Not enough cash — need $${fmtUSD(shortfall)} more (net $${fmtUSD(netOut)} out after selling, you have $${fmtUSD(cash)} cash)</div>`
     : "";
+
+  const planRows = plan.map(p => {
+    const now = grandNow ? p.existing / grandNow * 100 : 0;
+    const act = p.act === "hold" ? '<span style="color:var(--muted)">on target</span>'
+      : p.act === "buy" ? `<span class="pos">buy ${fmtSh(p.shares)} shares</span>`
+      : `<span class="neg">sell ${fmtSh(p.shares)} shares</span>`;
+    return `<tr>
+      <td class="ticker left">${p.ticker}${!map[p.ticker] ? " (new)" : ""}</td>
+      <td>${now.toFixed(2)}% → ${p.pct}%</td>
+      <td>${act}</td>
+      <td>${p.act === "hold" ? "–" : "$" + fmtUSD(Math.abs(p.D))}</td>
+      <td>${p.act === "hold" ? "–" : "$" + fmtUSD(p.fee)}</td>
+    </tr>`;
+  }).join("");
 
   el.innerHTML = warn + `
     <div class="cards">
-      <div class="card"><div class="label">Need to buy</div>
-        <div class="value">${fmtSh(shares)} shares</div>
-        <div class="delta">$${fmtUSD(buyValue)} at $${fmtUSD(price)}</div></div>
-      <div class="card"><div class="label">${ticker} weight</div>
-        <div class="value pos">${pctNow.toFixed(2)}% → ${pct}%</div></div>
-      <div class="card"><div class="label">Fee</div>
-        <div class="value">$${fmtUSD(feeAmount)}</div>
-        <div class="delta">${feeUnit === "%" ? feeInput + "% of invested" : "flat fee"}</div></div>
-      <div class="card"><div class="label">Total paid</div>
-        <div class="value">$${fmtUSD(totalPaid)}</div>
-        <div class="delta">invested + fee</div></div>
-      <div class="card"><div class="label">Cash after</div>
-        <div class="value ${shortfall > 0.005 ? "neg" : ""}">$${fmtUSD(newCash)}</div>
-        <div class="delta">was $${fmtUSD(cash)}</div></div>
-      <div class="card"><div class="label">Portfolio total after</div>
-        <div class="value">$${fmtUSD(newGrand)}</div>
-        <div class="delta">was $${fmtUSD(grandNow)}</div></div>
+      <div class="card"><div class="label">Trades</div><div class="value">${Object.keys(deltaByTicker).length}</div></div>
+      <div class="card"><div class="label">Total to buy</div><div class="value pos">$${fmtUSD(totBuy)}</div></div>
+      <div class="card"><div class="label">Total to sell</div><div class="value neg">$${fmtUSD(totSell)}</div></div>
+      <div class="card"><div class="label">Total fee</div><div class="value">$${fmtUSD(totFee)}</div></div>
+      <div class="card"><div class="label">Cash after</div><div class="value ${shortfall > 0.005 ? "neg" : ""}">$${fmtUSD(newCash)}</div><div class="delta">was $${fmtUSD(cash)}</div></div>
+      <div class="card"><div class="label">Portfolio total after</div><div class="value">$${fmtUSD(newGrand)}</div><div class="delta">was $${fmtUSD(grandNow)}</div></div>
     </div>
     <div class="panel table-wrap" style="margin-top:16px">
       <table>
-        <thead><tr><th class="left">Ticker</th><th>Weight before</th><th>Weight after</th><th>Change</th></tr></thead>
-        <tbody>${rows.map(r => `<tr>
-          <td class="ticker left">${r.t}${r.isNew ? " (new)" : ""}</td>
-          <td>${r.before.toFixed(2)}%</td>
-          <td class="${r.isTarget ? "pos" : ""}">${r.after.toFixed(2)}%</td>
-          <td class="${r.after - r.before >= 0 ? "pos" : "neg"}">${(r.after - r.before >= 0 ? "+" : "")}${(r.after - r.before).toFixed(2)}</td>
-        </tr>`).join("")}</tbody>
+        <thead><tr><th class="left">Ticker</th><th>Now → target</th><th>Action</th><th>Value</th><th>Fee</th></tr></thead>
+        <tbody>${planRows}</tbody>
       </table>
       <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
-        Buying $${fmtUSD(buyValue)} of ${ticker} makes it exactly ${pct}% of the new $${fmtUSD(newGrand)} total
-        (the purchase grows the total too, which is why it's more than a naive ${pct}% of today's $${fmtUSD(grandNow)}).
+        Buys and sells are solved together and settled through cash, so each ticker hits its target weight and the total only changes by fees.
       </div>
-    </div>`;
+    </div>` + simDilution(deltaByTicker, map, grandNow, newGrand, cash, newCash);
 }
 
-document.getElementById("tgtFeeUnit").addEventListener("click", () => {
-  const btn = document.getElementById("tgtFeeUnit");
-  btn.dataset.unit = btn.dataset.unit === "$" ? "%" : "$";
-  btn.textContent = btn.dataset.unit;
-  renderTarget();
-});
-
-["tgtTicker", "tgtPct", "tgtPrice", "tgtFee"].forEach(id =>
-  document.getElementById(id).addEventListener("input", e => {
-    if (id === "tgtTicker") {
-      const t = e.target.value.trim().toUpperCase();
-      const q = QUOTES[t];
-      if (q && q.price != null && !document.getElementById("tgtPrice").value)
-        document.getElementById("tgtPrice").value = q.price.toFixed(2);
-    }
-    renderTarget();
-  }));
+bindSimRows("tgtRows", TGT_ROWS, renderTgtRows, renderTarget);
+document.getElementById("tgtAddRow").addEventListener("click", () => { TGT_ROWS.push(newTgtRow()); renderTgtRows(); renderTarget(); });
+renderBuyRows();
+renderTgtRows();
 
 // Simulator mode switch: "New buy → weight" vs "Target weight → buy"
 function switchSimMode(mode) {
