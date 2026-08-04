@@ -173,59 +173,26 @@
         <h2>Simulate a buy</h2>
         <div class="panel">
           <div class="sim-modes">
-            <button class="sim-mode-btn active" data-mode="buy">New buy → weight</button>
-            <button class="sim-mode-btn" data-mode="target">Target weight → buy</button>
+            <button class="sim-mode-btn active" data-mode="buy">New buy or sell</button>
+            <button class="sim-mode-btn" data-mode="target">Target weight</button>
           </div>
           <datalist id="simTickerList"></datalist>
 
-          <!-- Mode: new buy → resulting weight -->
+          <!-- Mode: new buy → resulting weight (one or more tickers) -->
           <div id="simMode-buy" class="sim-mode-page">
-            <div class="sim-form">
-              <label>Ticker
-                <input list="simTickerList" id="simTicker" type="text" placeholder="e.g. VOO or new">
-              </label>
-              <label>Buy price (USD)
-                <input id="simPrice" type="number" step="0.01" min="0" placeholder="0.00">
-              </label>
-              <label>Shares
-                <input id="simShares" type="number" step="0.0001" min="0" placeholder="0.000">
-              </label>
-              <label>or Total paid (USD)
-                <input id="simAmount" type="number" step="0.01" min="0" placeholder="0.00">
-              </label>
-              <label>Fee
-                <span class="fee-field">
-                  <input id="simFee" type="number" step="any" min="0" value="0">
-                  <button type="button" id="simFeeUnit" data-unit="$" title="Toggle % / $">$</button>
-                </span>
-              </label>
-            </div>
+            <div id="buyRows"></div>
+            <button type="button" id="buyAddRow" class="sim-add-row">+ Add ticker</button>
             <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
-              Enter shares <b>or</b> the total paid — the other is filled from the price. Live price auto-fills when you pick an existing ticker.
+              Enter shares <b>or</b> the total paid per ticker — the other is filled from the price. Live price auto-fills when you pick an existing ticker. Add more tickers to simulate several buys at once.
             </div>
           </div>
 
-          <!-- Mode: target weight → buy needed -->
+          <!-- Mode: target weight → buy needed (one or more tickers) -->
           <div id="simMode-target" class="sim-mode-page" style="display:none">
-            <div class="sim-form">
-              <label>Ticker
-                <input list="simTickerList" id="tgtTicker" type="text" placeholder="e.g. VOO or new">
-              </label>
-              <label>Target weight (%)
-                <input id="tgtPct" type="number" step="0.1" min="0" max="100" placeholder="e.g. 25">
-              </label>
-              <label>Buy price (USD)
-                <input id="tgtPrice" type="number" step="0.01" min="0" placeholder="0.00">
-              </label>
-              <label>Fee
-                <span class="fee-field">
-                  <input id="tgtFee" type="number" step="any" min="0" value="0">
-                  <button type="button" id="tgtFeeUnit" data-unit="$" title="Toggle % / $">$</button>
-                </span>
-              </label>
-            </div>
+            <div id="tgtRows"></div>
+            <button type="button" id="tgtAddRow" class="sim-add-row">+ Add ticker</button>
             <div class="hint" style="color:var(--muted);font-size:15px;margin-top:8px">
-              "If I want this stock to be X% of my portfolio, how much do I need to buy?" — buying raises the total too, so this accounts for that.
+              "If I want these stocks to be X% of my portfolio, how much do I buy or sell?" — a position above its target is sold down; buys and sells settle through cash and are solved together.
             </div>
           </div>
         </div>
