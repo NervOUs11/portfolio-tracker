@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
-import { fmtSh, fmtDate, fmtMoney, totalPaid, investedOf, loadPref, savePref, loadColOrder } from "../lib/portfolio.js";
-import { ASSET_TYPES, CURRENCIES, assetLabel, assetColor, txCcy, txSymbol, ccySym } from "../lib/assets.js";
+import { fmtSh, unitDecimals, fmtDate, fmtMoney, totalPaid, investedOf, loadPref, savePref, loadColOrder } from "../lib/portfolio.js";
+import { ASSET_TYPES, CURRENCIES, assetLabel, assetColor, txCcy, txSymbol, ccySym, normCryptoTx } from "../lib/assets.js";
 import { parseDate, nextTxId } from "../lib/parse.js";
 import { useAnime } from "../hooks/anime.js";
 import { Icon, showTip, hideTip, useColumnDrag, sortRows, ConfirmDialog } from "../components/common.jsx";
@@ -124,7 +124,7 @@ const TX_COLS = {
   action: { label: "Action", left: true, cell: t => <td className="left"><span className={"tag " + t.action}>{t.action}</span></td> },
   price:  { label: "Price", cell: t => <td>{isRatioSplit(t) ? "–" : m(t, t.price)}</td> },
   shares: { label: "Units", sortVal: t => (isRatioSplit(t) ? null : t.shares),
-    cell: t => <td>{isRatioSplit(t) ? <span className="split-ratio">{fmtRatio(t)} split</span> : fmtSh(t.shares)}</td> },
+    cell: (t, x) => <td>{isRatioSplit(t) ? <span className="split-ratio">{fmtRatio(t)} split</span> : fmtSh(t.shares, x.typeOf(t))}</td> },
   amount: { label: "Total paid", sortVal: t => (isRatioSplit(t) ? null : t.action === "Sell" ? t.amount : totalPaid(t)),
     cell: t => isRatioSplit(t) ? <td>–</td>
       : <td>{m(t, t.action === "Sell" ? t.amount : totalPaid(t))}<span className="ccy-badge">{txCcy(t)}</span></td> },
@@ -140,7 +140,7 @@ const PRICE_SOURCE = {
   stock: "as a stock on Yahoo Finance",
   etf: "as an ETF on Yahoo Finance",
   fund: "as a Thai fund (daily NAV from Finnomena)",
-  crypto: "as a coin on Yahoo Finance (e.g. BTC → BTC-USD)",
+  crypto: "as a coin on Binance (USDT pair), or on Bitkub in THB if Binance doesn't list it",
 };
 
 export function AssetBadge({ type }) {
@@ -241,12 +241,13 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
   const submit = e => {
     e.preventDefault();
     const num = v => (String(v).trim() === "" ? null : Number(v));
-    const v = {
+    // A pair ticker (THB_BTC) is saved as the coin (BTC), crypto, paid in the pair's currency (THB)
+    const { ccyDefaulted, ...v } = normCryptoTx({
       date: parseDate(form.date), ticker: form.ticker.trim().toUpperCase(), action: form.action,
       assetType: form.assetType, currency: form.currency, fx: num(form.fx),
       price: num(form.price), shares: num(form.shares), amount: num(amountVal),
       fee: num(form.fee), cost: num(costVal), note: form.note.trim(), splitTo: null, splitFrom: null,
-    };
+    });
     if (!v.date || !v.ticker || !v.action) { alert("Date, ticker, and action are required."); return; }
     if (portfolios) {
       if (!form.pid) { alert("Choose the portfolio this transaction belongs to."); return; }
@@ -357,7 +358,7 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
                     <input type="number" step="any" min="0" placeholder="1" value={form.splitFrom} onChange={set("splitFrom")} />
                   </span></label>
                 {held != null && +form.splitTo > 0 && +form.splitFrom > 0 && (
-                  <div className="units-hint">You hold {fmtSh(held)} → {fmtSh(held * form.splitTo / form.splitFrom)} after the split · cost basis unchanged</div>
+                  <div className="units-hint">You hold {fmtSh(held, form.assetType)} → {fmtSh(held * form.splitTo / form.splitFrom, form.assetType)} after the split · cost basis unchanged</div>
                 )}
               </div>
             ) : <>
@@ -367,11 +368,11 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
             <label>Price ({sym}){form.assetType === "fund" ? " / NAV" : ""}<input type="number" step="any" min="0" placeholder="0.00" value={form.price} onChange={set("price")} /></label>
             <div className="units-field">
               <label>{form.assetType === "stock" || form.assetType === "etf" ? "Shares" : "Units"}
-                <input type="number" step="any" min="0" placeholder="0.000" value={form.shares} onChange={set("shares")}
+                <input type="number" step="any" min="0" placeholder={(0).toFixed(unitDecimals(form.assetType))} value={form.shares} onChange={set("shares")}
                   className={oversell ? "input-warn" : ""} /></label>
               {form.action === "Sell" && held != null && (
                 <div className="units-hint">
-                  <span className={oversell ? "ir-warn" : ""}>{oversell ? "More than you hold: " : "You hold "}{fmtSh(held)}</span>
+                  <span className={oversell ? "ir-warn" : ""}>{oversell ? "More than you hold: " : "You hold "}{fmtSh(held, form.assetType)}</span>
                   {held > 0 && +form.shares !== held &&
                     <button type="button" className="sell-all" onClick={sellAll} title={`Fill in all ${held} units`}>Sell all</button>}
                 </div>

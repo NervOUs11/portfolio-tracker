@@ -1,4 +1,4 @@
-import { normAssetType } from "./assets.js";
+import { normAssetType, normCryptoTx } from "./assets.js";
 
 // ---------- CSV parsing (handles quoted fields with commas) ----------
 export function parseCSV(text) {
@@ -62,7 +62,7 @@ const HEADER_MAP = [
   { key: "currency",  match: h => /^currency$|^ccy$|สกุลเงิน/i.test(h) },
   { key: "fx",        match: h => /^fx|exchange rate|อัตราแลกเปลี่ยน/i.test(h) },
   { key: "action",  match: h => /action|side|type|ประเภท/i.test(h) },
-  { key: "price",   match: h => /ราคาตอนที่|^price|ราคาซื้อ|NAVตอนที่/i.test(h) },
+  { key: "price",   match: h => /ราคา|ราคาตอนที่|^price|ราคาซื้อ|NAVตอนที่/i.test(h) },
   { key: "shares",  match: h => /จำนวนหุ้น|shares|quantity|qty|units|จำนวนหน่วย/i.test(h) },
   { key: "amount",  match: h => /ราคาที่จ่าย|^amount|total paid/i.test(h) },
   { key: "fee",     match: h => /ค่าธรรมเนียม|fee|commission/i.test(h) },
@@ -120,7 +120,7 @@ export function buildTransactions(rows, det) {
     const action = actionRaw.charAt(0).toUpperCase() + actionRaw.slice(1).toLowerCase();
     const ccyRaw = get("currency").toUpperCase();
     const rowCcy = /THB|บาท/.test(ccyRaw) ? "THB" : /USD|\$/.test(ccyRaw) ? "USD" : hdrCcy;
-    txs.push({
+    txs.push(normCryptoTx({ // THB_BTC → BTC, crypto, paid in THB
       id: nextTxId(),
       date, ticker, action,
       assetType: normAssetType(get("assetType")),
@@ -135,7 +135,7 @@ export function buildTransactions(rows, det) {
       curValue: parseNum(get("curValue")),
       pl: parseNum(get("pl")),
       note: get("note"),
-    });
+    }));
   }
   txs.sort((a, b) => a.date - b.date);
   return txs;

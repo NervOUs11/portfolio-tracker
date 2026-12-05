@@ -26,13 +26,39 @@ export function normAssetType(s) {
 
 // The symbol prices are fetched under:
 //   stock / ETF → the ticker as typed (Yahoo: AAPL, VOO, PTT.BK)
-//   crypto      → BTC → BTC-USD (Yahoo), a ticker with a pair (ETH-USD) is kept
+//   crypto      → BTC → BTC-USD (Binance first on the server, then Bitkub, then Yahoo);
+//                 a ticker with a pair (ETH-USD) is kept
 //   Thai fund   → FUND:<code> (NAV from Finnomena on the server)
 export function quoteSymbol(ticker, type) {
   const t = String(ticker || "").trim().toUpperCase();
   if (type === "fund") return "FUND:" + t;
   if (type === "crypto") return t.includes("-") ? t : t + "-USD";
   return t;
+}
+
+// ---------- Exchange pair tickers → coin + the currency paid ----------
+// THB_BTC / BTC_THB (Bitkub) → BTC paid in THB; BTC_USDT / BTC/USDT → BTC paid in USD.
+// BTCUSDT (no separator) is only read as a pair when the row is already crypto. "-" is left alone:
+// BTC-USD is Yahoo's price symbol, not what was paid, and fund codes use "-" too.
+const PAIR_QUOTES = "THB|USDT|USDC|FDUSD|BUSD|USD";
+export function splitCryptoPair(ticker, isCrypto = false) {
+  const t = String(ticker || "").trim().toUpperCase();
+  const sep = "[_/]";
+  const ccy = q => (q === "THB" ? "THB" : "USD");
+  let m = t.match(new RegExp(`^THB${sep}([A-Z0-9]+)$`));                    // THB_BTC
+  if (m) return { coin: m[1], currency: "THB" };
+  m = t.match(new RegExp(`^([A-Z0-9]+)${sep}(${PAIR_QUOTES})$`));            // BTC_THB, BTC/USDT
+  if (m) return { coin: m[1], currency: ccy(m[2]) };
+  m = isCrypto && t.match(/^([A-Z0-9]+?)(USDT|USDC|FDUSD)$/);                // BTCUSDT
+  if (m) return { coin: m[1], currency: "USD" };
+  return null;
+}
+
+// A transaction whose ticker is a pair becomes that coin, as crypto, paid in the pair's currency
+export function normCryptoTx(t) {
+  const p = splitCryptoPair(t.ticker, t.assetType === "crypto");
+  if (!p) return t;
+  return { ...t, ticker: p.coin, assetType: "crypto", currency: p.currency, ccyDefaulted: false };
 }
 export const txSymbol = t => quoteSymbol(t.ticker, t.assetType);
 
