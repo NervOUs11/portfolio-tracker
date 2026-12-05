@@ -1,6 +1,6 @@
 # 📈 Stock Transaction Tracker
 
-A retro pixel-game-themed web app for tracking your stock portfolio. Upload a CSV of
+An Apple-style, dark-only React web app (with anime.js motion) for tracking your stock portfolio. Upload a CSV of
 your trades and get live prices from Yahoo Finance, holdings with unrealized P/L,
 allocation pie charts, a GitHub-style investment activity heatmap, cash tracking in
 USD + THB, per-ticker notes & tags, a position-sizing simulator, and professional
@@ -24,11 +24,12 @@ Performance tab are written in Thai.
   (with automatic fallback to CSV snapshot values when the server is unavailable)
 - **Summary cards** (always visible): current value, **Net invested** (buys − sells),
   and unrealized P/L in $ and %
-- **Two themes** — a dark pixel-arcade theme and a light "creamy" theme, switchable
-  with the toggle on the left edge (with sun/moon pixel icons); choice is remembered
-- **Pixel UI** — hand-drawn pixel icons (title, refresh, sort, edit/delete), a blinking
-  `►` menu cursor on the active tab and hovered rows, Press Start 2P + VT323 fonts,
-  hard drop shadows, CRT scanlines
+- **Apple-style dark UI** — left sidebar navigation (Activity / Holdings / Performance /
+  Simulate), SF system font, rounded cards, segmented controls, Apple system colors
+- **Motion (anime.js)** — page transitions, count-up summary numbers, donut slices that
+  sweep in, chart lines that draw left → right, cascading table rows, a rippling
+  heatmap, and an elastic selection pill in the sidebar. Respects the OS
+  "Reduce motion" setting.
 
 ### Activity tab
 - **Investment heatmap** — GitHub contributions-style pixel grid of **buys** per day
@@ -81,31 +82,30 @@ Position-sizing calculator with two modes (toggle at the top):
 - Transactions → `data/transactions.json` (restored on next visit)
 - Cash → `data/cash.json` · Notes → `data/note.json` · Tags → `data/tag.json`
 - Historical price series → cached in `data/history/` for 12 hours
-- UI preferences (theme, column order & sort, pie/tag filters, chart range, sim mode,
+- UI preferences (column order & sort, pie/tag filters, chart range, sim mode,
   active tab) are remembered in the browser via localStorage
 
 ## Getting started
 
 ```bash
 npm install
-npm start        # → http://localhost:3000
+npm run dev      # → http://localhost:3000 (Vite + hot reload, served through Express)
 ```
 
-For development with auto-restart on server changes:
+Production build:
 
 ```bash
-npm run dev
+npm start        # vite build → dist/, then serves dist/ + the API
 ```
 
 Use a different port:
 
 ```bash
-PORT=8080 npm start
+PORT=8080 npm run dev
 ```
 
 Then open the app, drop your CSV on the upload zone, and you're done.
-The page can also be opened directly as a file (no server) — everything works except
-live prices, persistence, and the Performance/Simulate tabs, which need the local server.
+The app needs the local server (for live prices, persistence and the Performance tab).
 
 ## CSV format
 
@@ -134,10 +134,16 @@ names with Buddhist-era years (e.g. `31/กรกฎาคม/2566`).
 
 ```
 portfolio-tracker/
-├── index.html          # page structure (tabs, tables, charts, forms)
-├── css/styles.css      # pixel + creamy themes (palettes in :root / body.theme-b)
-├── js/app.js           # CSV parsing, portfolio math, rendering, performance, simulator
-├── server.js           # Express server: static files + API
+├── index.html          # Vite entry
+├── vite.config.js
+├── src/
+│   ├── main.jsx, App.jsx        # app state, data loading, page switching
+│   ├── styles.css               # Apple-style dark theme
+│   ├── hooks/anime.js           # anime.js + React glue (useAnime, useCountUp)
+│   ├── components/              # Sidebar, Dropzone, Donut, shared bits (icons, cards…)
+│   ├── pages/                   # Activity, Holdings, Performance, Simulate
+│   └── lib/                     # pure logic: CSV parsing, portfolio, performance, simulator, API
+├── server.js           # Express server: API + Vite (dev) or dist/ (prod)
 ├── data/               # saved portfolio, cash, notes, tags, price cache — gitignored
 │   ├── transactions.json
 │   ├── cash.json
@@ -191,19 +197,15 @@ The Express server ([server.js](server.js)) exposes:
 through a stock split are valued approximately before the split date (Yahoo's history is
 retroactively split-adjusted). Weekend trades roll to the next trading session.
 
-## Themes
+## Theme & motion
 
-Two palettes, toggled by the switch on the left edge (remembered in localStorage):
-
-- **Dark pixel** (default) — `#0D0D0D · #7A4A2F · #E8E2D6 · #2E4A3B · #E11D24 ·
-  #E4572E · #2B2B2B · #F7F7F5`
-- **Creamy** (light) — warm cream / latte / caramel tones
-
-Both use Press Start 2P + VT323 fonts, hard drop shadows, and a CRT scanline overlay.
-Theme variables live in `:root` (dark) and `body.theme-b` (creamy) in
-[css/styles.css](css/styles.css); the chart/pie color sets are in `PIE_COLORS` /
-`CHART_COLORS` in [js/app.js](js/app.js). Cash always uses gold (`#c9a227`). Thai text
-falls back to the system font, since the pixel fonts don't include Thai glyphs.
+A single dark theme modeled on Apple's dark appearance (system backgrounds, separators,
+systemBlue accent, green/red P&L). Color tokens live in `:root` in
+[src/styles.css](src/styles.css); chart/pie colors are in
+[src/lib/portfolio.js](src/lib/portfolio.js). Animations use
+[anime.js v4](https://animejs.com) through `useAnime()` in
+[src/hooks/anime.js](src/hooks/anime.js), which wraps `createScope` so every animation
+is cleaned up when a component re-renders or unmounts.
 
 ## Privacy
 

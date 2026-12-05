@@ -13,7 +13,7 @@ const DATA_DIR = path.join(__dirname, "data");
 const TX_FILE = path.join(DATA_DIR, "transactions.json");
 
 app.use(express.json({ limit: "5mb" }));
-app.use(express.static(__dirname, { index: "index.html" }));
+const DEV = process.argv.includes("--dev");
 
 // ---- Live quotes from Yahoo Finance ----
 async function quotesViaLibrary(symbols) {
@@ -175,6 +175,23 @@ app.post("/api/transactions", (req, res) => {
   res.json({ ok: true, file: "data/transactions.json" });
 });
 
-app.listen(PORT, () => {
-  console.log(`Portfolio tracker running at http://localhost:${PORT}`);
+// ---- Front end: Vite dev middleware (npm run dev) or the built dist/ (npm start) ----
+const server = app.listen(PORT, () => {
+  console.log(`Portfolio tracker running at http://localhost:${PORT}${DEV ? " (dev)" : ""}`);
 });
+
+if (DEV) {
+  const { createServer } = await import("vite");
+  const vite = await createServer({
+    root: __dirname,
+    server: { middlewareMode: true, hmr: { server } },
+    appType: "spa",
+  });
+  app.use(vite.middlewares);
+} else {
+  const DIST = path.join(__dirname, "dist");
+  if (!fs.existsSync(path.join(DIST, "index.html")))
+    console.warn("dist/ not found — run `npm run build` (or use `npm run dev`).");
+  app.use(express.static(DIST));
+  app.get(/^(?!\/api\/).*/, (req, res) => res.sendFile(path.join(DIST, "index.html")));
+}
