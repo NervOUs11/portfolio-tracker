@@ -117,7 +117,7 @@ export async function computePerformance(txs, base = "USD") {
   const sharesNow = new Map();
   const benchShares = Object.fromEntries(BENCHMARKS.map(b => [b, 0]));
   const yearTWR = {}, etfYearTWR = Object.fromEntries(BENCHMARKS.map(b => [b, {}]));
-  const xirrFlows = [], chart = [], dailyR = [], divBySym = {}, divByYear = {};
+  const xirrFlows = [], chart = [], dailyR = [], divBySym = {}, divByYear = {}, divEvents = [];
   let twr = 1, prevV = 0, cumFlow = 0, cumTotalPaid = 0, ddIndex = 1, ddPeak = 1, maxDD = 0;
 
   for (let i = 0; i < days.length; i++) {
@@ -139,12 +139,14 @@ export async function computePerformance(txs, base = "USD") {
         divBySym[name] = (divBySym[name] || 0) + amt;
         divByYear[year] = divByYear[year] || {};
         divByYear[year][name] = (divByYear[year][name] || 0) + amt;
+        divEvents.push({ d: days[i], sym: name, shares: sh, perShare: dv.amount * factor(dv.sym, i), amount: amt });
       }
     }
     let V = 0;
     for (const [sym, sh] of sharesNow) {
       if (sh > 1e-9) { const p = aligned[sym][i]; if (p) V += sh * p * factor(sym, i); }
     }
+    const twrBefore = twr;
     const base = prevV + F;
     if (base > 1e-9 && (prevV > 1e-9 || F > 0)) {
       const f = V / base;
@@ -161,11 +163,21 @@ export async function computePerformance(txs, base = "USD") {
         if (p0 && p1) etfYearTWR[b][year] = (etfYearTWR[b][year] || 1) * ((p1 * factor(b, i)) / (p0 * factor(b, i - 1)));
       }
     }
-    if (i >= firstFlowIdx) chart.push({
-      d: days[i], v: V, inv: cumTotalPaid,
-      qqq: benchShares.QQQ * (aligned.QQQ[i] || 0) * factor("QQQ", i),
-      voo: benchShares.VOO * (aligned.VOO[i] || 0) * factor("VOO", i),
-    });
+    if (i >= firstFlowIdx) {
+      // Benchmark price in base currency today and on the previous session (the first point has
+      // no previous: its own close, so the benchmarks start where the portfolio's first flow is)
+      const bp = (b, j) => (aligned[b][j] || 0) * factor(b, j);
+      const prev = i > firstFlowIdx ? i - 1 : i;
+      chart.push({
+        d: days[i], v: V, inv: cumTotalPaid, f: F,
+        qqq: benchShares.QQQ * bp("QQQ", i),
+        voo: benchShares.VOO * bp("VOO", i),
+        // TWR index after / before this day, and benchmark prices for time-weighted comparisons
+        twr, tp: twrBefore,
+        qqqP: bp("QQQ", i), qqqPp: bp("QQQ", prev),
+        vooP: bp("VOO", i), vooPp: bp("VOO", prev),
+      });
+    }
     prevV = V;
   }
 
@@ -199,8 +211,80 @@ export async function computePerformance(txs, base = "USD") {
     twrAnnual: yearsSpan > 0 ? Math.pow(twr, 1 / yearsSpan) - 1 : null,
     mine, bench, netInvested, yearsSpan,
     since: days[firstFlowIdx], currentYear: String(today.getUTCFullYear()),
-    chart, maxDD, vol, best, worst, divBySym, divByYear, divTotal, base,
+    chart, maxDD, vol, best, worst, divBySym, divByYear, divEvents, divTotal, base,
   };
+}
+
+// ---------- Range statistics (used by the chart header) ----------
+const YEAR_MS = 365.25 * 86400000;
+const periodFromRate = (r, yrs) => (r == null ? null : Math.pow(1 + r, yrs) - 1);
+
+/**
+ * Money-weighted stats for a slice of the chart. `prev` is the chart point just before the slice
+ * (null when the slice starts at the first trade): its closing value counts as money put in at the
+ * start, every flow inside the slice as it happened, the last value as money taken out at the end.
+ * Same flows for the QQQ / VOO mirrors.
+ */
+export function rangeMWR(pts, prev) {
+  if (pts.length < 2) return null;
+  const a = prev || pts[0], b = pts[pts.length - 1];
+  const yrs = (new Date(b.d) - new Date(a.d)) / YEAR_MS;
+  const flowsIn = pts.filter(p => p.f).map(p => ({ date: new Date(p.d), amount: -p.f }));
+  const added = flowsIn.reduce((s, f) => s - f.amount, 0);
+  const one = key => {
+    const start = prev ? prev[key] : 0;
+    const flows = [{ date: new Date(a.d), amount: -start }, ...flowsIn, { date: new Date(b.d), amount: b[key] }];
+    const rate = yrs > 0 ? xirr(flows) : null;
+    return { start, end: b[key], profit: b[key] - start - added, rate, period: periodFromRate(rate, yrs) };
+  };
+  return { yrs, added, mine: one("v"), qqq: one("qqq"), voo: one("voo") };
+}
+
+/** Time-weighted stats for a slice: chained daily returns from the close before the first day. */
+export function rangeTWR(pts) {
+  if (pts.length < 2) return null;
+  const a = pts[0], b = pts[pts.length - 1];
+  const yrs = (new Date(b.d) - new Date(a.d)) / YEAR_MS;
+  const ann = r => (yrs >= 1 && r != null ? Math.pow(1 + r, 1 / yrs) - 1 : null);
+  const ret = (end, start) => (start > 0 ? end / start - 1 : null);
+  const mine = ret(b.twr, a.tp), qqq = ret(b.qqqP, a.qqqPp), voo = ret(b.vooP, a.vooPp);
+  return { yrs, mine, qqq, voo, mineAnn: ann(mine), qqqAnn: ann(qqq), vooAnn: ann(voo) };
+}
+
+/** Monthly TWR returns: { "2024": { 0: r, 1: r … }, … } for the portfolio and both benchmarks. */
+export function monthlyReturns(chart) {
+  const out = { mine: {}, QQQ: {}, VOO: {} };
+  let i = 0;
+  while (i < chart.length) {
+    const ym = chart[i].d.slice(0, 7);
+    let j = i;
+    while (j + 1 < chart.length && chart[j + 1].d.startsWith(ym)) j++;
+    const [y, m] = [ym.slice(0, 4), +ym.slice(5) - 1];
+    const put = (k, r) => { if (r != null && isFinite(r)) (out[k][y] ||= {})[m] = r; };
+    put("mine", chart[i].tp > 0 ? chart[j].twr / chart[i].tp - 1 : null);
+    put("QQQ", chart[i].qqqPp > 0 ? chart[j].qqqP / chart[i].qqqPp - 1 : null);
+    put("VOO", chart[i].vooPp > 0 ? chart[j].vooP / chart[i].vooPp - 1 : null);
+    i = j + 1;
+  }
+  return out;
+}
+
+/** Underwater series + worst drawdown with its peak / trough / recovery dates (deposit-neutral). */
+export function drawdowns(chart) {
+  let peak = 1, peakD = chart[0]?.d, worst = { dd: 0 }, cur = null;
+  const series = chart.map(p => {
+    if (p.twr >= peak) {
+      if (cur && cur.dd < worst.dd) worst = { ...cur, recovered: p.d };
+      peak = p.twr; peakD = p.d; cur = null;
+      return { d: p.d, dd: 0 };
+    }
+    const dd = p.twr / peak - 1;
+    if (!cur || dd < cur.dd) cur = { dd, peak: peakD, trough: p.d };
+    return { d: p.d, dd };
+  });
+  if (cur && cur.dd < worst.dd) worst = { ...cur, recovered: null };
+  const current = series.length ? series[series.length - 1].dd : 0;
+  return { series, worst, current };
 }
 
 // Chart range selection (all / ytd / 6m / 3m / "y:<year>")
@@ -216,7 +300,7 @@ export function filterChart(chart, range) {
     if (range === "ytd") from = last.getUTCFullYear() + "-01-01";
     else {
       const d = new Date(last);
-      d.setUTCMonth(d.getUTCMonth() - (range === "6m" ? 6 : 3));
+      d.setUTCMonth(d.getUTCMonth() - (range === "1y" ? 12 : range === "6m" ? 6 : 3));
       from = d.toISOString().slice(0, 10);
     }
     filtered = chart.filter(p => p.d >= from);

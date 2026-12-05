@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useCountUp } from "../hooks/anime.js";
 
@@ -20,7 +20,107 @@ export const Icon = {
   sortDown: () => <Svg className="ln-icon icon-sort" sw={2}><path d="M6 9l6 6 6-6" /></Svg>,
   edit: () => <Svg className="ln-icon icon-edit" sw={2}><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></Svg>,
   del: () => <Svg className="ln-icon icon-del" sw={2}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" /></Svg>,
+  dividends: () => <Svg><circle cx="12" cy="12" r="9" /><path d="M15 9.2c-.6-.9-1.7-1.4-3-1.4-1.7 0-3 .9-3 2.1 0 2.9 6 1.6 6 4.4 0 1.2-1.3 2.1-3 2.1-1.4 0-2.6-.6-3.1-1.6M12 6v1.8M12 16.4V18" /></Svg>,
+  info: () => <Svg className="ln-icon icon-info" sw={2}><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.6v.1" /></Svg>,
+  book: () => <Svg className="ln-icon icon-book" sw={1.9}><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z" /><path d="M4 19V5M8 7h7" /></Svg>,
+  close: () => <Svg className="ln-icon icon-close" sw={2}><path d="M6 6l12 12M18 6L6 18" /></Svg>,
 };
+
+// ---------- Info popover: explanations live behind a small (i) button ----------
+/**
+ * Hover shows it, click pins it (click again, Esc or a click elsewhere closes).
+ * Portaled to <body> so card overflow / page transforms can't clip it.
+ */
+export function InfoTip({ children, title, width = 320, label = "What is this?" }) {
+  const btn = useRef(null);
+  const pop = useRef(null);
+  const [open, setOpen] = useState(null); // null | "hover" | "pin"
+  const [pos, setPos] = useState(null);
+
+  const place = () => {
+    const r = btn.current?.getBoundingClientRect();
+    if (!r) return;
+    const w = Math.min(width, window.innerWidth - 24);
+    let left = r.left + r.width / 2 - w / 2;
+    left = Math.max(12, Math.min(left, window.innerWidth - w - 12));
+    const below = r.bottom + 8;
+    const h = pop.current?.offsetHeight || 160;
+    const top = below + h > window.innerHeight - 12 && r.top - h - 8 > 12 ? r.top - h - 8 : below;
+    setPos({ left, top, w });
+  };
+  useLayoutEffect(() => { if (open) place(); }, [open]);
+  useEffect(() => {
+    if (open !== "pin") return;
+    const off = e => { if (!btn.current?.contains(e.target) && !pop.current?.contains(e.target)) setOpen(null); };
+    const key = e => { if (e.key === "Escape") setOpen(null); };
+    const move = () => setOpen(null);
+    document.addEventListener("mousedown", off);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", move);
+    document.querySelector(".main")?.addEventListener("scroll", move, { passive: true });
+    return () => {
+      document.removeEventListener("mousedown", off);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", move);
+      document.querySelector(".main")?.removeEventListener("scroll", move);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button type="button" ref={btn} className={"info-btn" + (open ? " on" : "")} aria-label={label}
+        aria-expanded={!!open}
+        onMouseEnter={() => setOpen(o => o || "hover")}
+        onMouseLeave={() => setOpen(o => (o === "hover" ? null : o))}
+        onClick={e => { e.stopPropagation(); setOpen(o => (o === "pin" ? null : "pin")); }}>
+        <Icon.info />
+      </button>
+      {open && createPortal(
+        <div ref={pop} className="info-pop" role="tooltip"
+          style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, width: pos?.w ?? width }}>
+          {title && <div className="info-pop-title">{title}</div>}
+          <div className="info-pop-body">{children}</div>
+        </div>,
+        document.body
+      )}
+    </>
+  );
+}
+
+/** Section heading with an optional (i) and right-side controls. */
+export function SectionHead({ title, info, infoTitle, children, sub }) {
+  return (
+    <div className="sec-head">
+      <div className="sec-title">
+        <h2>{title}</h2>
+        {info && <InfoTip title={infoTitle || title}>{info}</InfoTip>}
+        {sub && <span className="sec-sub">{sub}</span>}
+      </div>
+      {children && <div className="sec-tools">{children}</div>}
+    </div>
+  );
+}
+
+/** Slide-over panel from the right (the long-form guide). Render only while open. */
+export function Drawer({ title, onClose, children }) {
+  useEffect(() => {
+    const key = e => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [onClose]);
+  return createPortal(
+    <div className="drawer-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="drawer-head">
+          <h3>{title}</h3>
+          <button type="button" className="drawer-close" onClick={onClose} aria-label="Close"><Icon.close /></button>
+        </div>
+        <div className="drawer-body">{children}</div>
+      </aside>
+    </div>,
+    document.body
+  );
+}
 
 /** Number that counts from its previous value to the new one (anime.js). */
 export function CountUp({ value, format, className, as: Tag = "span" }) {
@@ -30,10 +130,10 @@ export function CountUp({ value, format, className, as: Tag = "span" }) {
 }
 
 /** Summary card. `value` + `format` → animated; `text` → static. */
-export function Card({ label, value, format, text, cls = "", delta, deltaCls = "" }) {
+export function Card({ label, value, format, text, cls = "", delta, deltaCls = "", info, infoTitle }) {
   return (
     <div className="card">
-      <div className="label">{label}</div>
+      <div className="label">{label}{info && <InfoTip title={infoTitle || label}>{info}</InfoTip>}</div>
       <div className={"value " + cls}>
         {value != null && isFinite(value) ? <CountUp value={value} format={format} /> : (text ?? "–")}
       </div>
