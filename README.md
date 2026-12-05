@@ -1,7 +1,8 @@
 # 📈 Stock Transaction Tracker
 
-An Apple-style, dark-only React web app (with anime.js motion) for tracking your stock portfolio. Upload a CSV of
-your trades and get live prices from Yahoo Finance, holdings with unrealized P/L,
+An Apple-style, dark-only React web app (with anime.js motion) for tracking **several portfolios** of
+**stocks, ETFs, Thai mutual funds and crypto**, bought in **THB or USD**. Upload a CSV of
+your trades (or enter them by hand) and get live prices (Yahoo Finance + Finnomena for Thai fund NAVs), holdings with unrealized P/L,
 allocation pie charts, a GitHub-style investment activity heatmap, cash tracking in
 USD + THB, per-ticker notes & tags, a position-sizing simulator, and professional
 performance analytics (TWR / MWR, risk stats, dividends) benchmarked against QQQ and VOO.
@@ -12,13 +13,39 @@ Performance tab are written in Thai.
 
 ## Features
 
+- **Multiple portfolios** — create, rename and delete portfolios from the sidebar; each has its own
+  transactions, its share of the cash wallet and its display currency. An existing single-portfolio install is migrated
+  automatically into a stored portfolio on first start.
+- **Main = all portfolios combined** — the first entry in the sidebar is not a stored portfolio but
+  every portfolio added together: transactions, holdings (same ticker merged), cash, performance and
+  the simulator. Each transaction shows which portfolio it belongs to, and the table can be filtered
+  by portfolio. Adding or editing a transaction on Main asks for its portfolio (changing it moves the
+  row) and saves only the portfolios that changed. Cash is the whole cash wallet (unallocated cash
+  included); CSV import goes into a single portfolio. Main's display currency is remembered separately.
+- **Cash wallet** — the **Cash** entry in the sidebar holds all your cash as plain balances in any of
+  THB, USD, EUR, GBP, JPY, CNY, HKD, SGD, AUD, CHF and KRW (no history, just the amounts), valued at
+  live Yahoo rates (`EURTHB=X`…). Below the balances, each portfolio gets a **share (%)** of the
+  wallet: its cash is that share of every currency (a 40% share holds 40% of the THB, 40% of the
+  USD…). Shares can't add up to more than 100%; the rest stays **unallocated**. "+ rest" gives a
+  portfolio everything not yet allocated. Deleting a portfolio returns its share to unallocated.
+- **Asset types** — Stock, ETF, Thai fund, Crypto per transaction
+  - Stocks / ETFs: Yahoo ticker (`AAPL`, `VOO`; Thai stocks with `.BK`, e.g. `PTT.BK`)
+  - Crypto: `BTC`, `ETH`… (priced as `BTC-USD` on Yahoo)
+  - Thai mutual funds: the fund code, e.g. `K-USA-A(A)`, `SCBS&P500` (daily NAV from Finnomena)
+  - Older transactions without a type are classified Stock / ETF / Crypto from the live quote
+- **THB or USD per trade** — every transaction records the currency it was paid in, plus an optional
+  FX rate (THB per USD). Leave it empty to use that day's market rate (Yahoo `THB=X`).
+- **Show in USD or THB** — a toggle at the top of each page; all totals, charts, performance and the
+  simulator convert into it (past trades at their trade-date rate, current values at today's rate).
+  Above the toggle, the live **USD/THB rate** (Yahoo `THB=X`) is shown with the time it was fetched;
+  its ↻ button fetches it again (so does "Refresh prices"). If a fetch fails, the last rate is kept.
 - **CSV import** — drag & drop your trade history; parsed entirely in the browser
   - Header detected by name (not position), works with English and Thai headers
   - Thai month names (มกราคม–ธันวาคม) and Buddhist-era years supported
   - Google Sheets exports with extra summary columns are handled automatically
   - Actions: `Buy`, `Sell`, `Split`
 - **Add / edit / delete transactions** in the UI — a form with all fields; **Invested**
-  auto-computes as `Total paid − Fee`. Changes save to `data/transactions.json` and
+  auto-computes as `Total paid − Fee`. Changes save to the portfolio's `transactions.json` and
   recompute everything.
 - **Live prices** — current value and unrealized P/L from Yahoo Finance quotes
   (with automatic fallback to CSV snapshot values when the server is unavailable)
@@ -35,16 +62,18 @@ Performance tab are written in Thai.
 - **Investment heatmap** — GitHub contributions-style pixel grid of **buys** per day
   (sells and split re-adds excluded), one pixel per day, green intensity = USD invested,
   year selector buttons, hover tooltip with the exact amount
-- **Transactions table** — add/edit/delete rows; filter (ticker, action, note search);
+- **Transactions table** — add/edit/delete rows; filter (ticker, asset type, action, note search);
   **click headers to sort**, **drag headers to reorder** (layout remembered). Columns:
-  Date, Ticker, Action, Price, Shares, Total paid, Fee, Invested, Note, Actions
+  Date, Ticker, Type, Action, Price, Units, Total paid, Fee, Invested, Note, Actions — money columns
+  are shown in the currency the trade was paid in
 
 ### Holdings tab
 - **Holdings table** — price with day change, shares, current value, avg invested/share,
   invested, unrealized P/L ($ and %), and an editable **Tags** column. Click headers to
   sort, drag to reorder (remembered).
-- **Cash** — enter USD and THB balances; THB is converted at the live exchange rate.
-  Saved to `data/cash.json`
+- **Cash** — the portfolio's share of the cash wallet, per currency and in total (Main: the whole
+  wallet); edited on the Cash page
+- **Allocation by asset type** — Stock / ETF / Thai fund / Crypto / Cash
 - **Allocation pies** — by invested, by current price, and **by tag**, slices sorted by
   %, with a total in the donut center. Each ticker (plus a gold **CASH** slice) is
   toggleable via checkboxes; the tag pie normalizes the selected tags to 100%.
@@ -79,11 +108,15 @@ Position-sizing calculator with two modes (toggle at the top):
   you'd need.
 
 ### Persistence
-- Transactions → `data/transactions.json` (restored on next visit)
-- Cash → `data/cash.json` · Notes → `data/note.json` · Tags → `data/tag.json`
-- Historical price series → cached in `data/history/` for 12 hours
+- Portfolio list → `data/portfolios.json`
+- Per portfolio → `data/portfolios/<id>/transactions.json`
+- Cash wallet (balances + each portfolio's share) → `data/cash_wallet.json`. On first start it is
+  built from the portfolios' old `cash.json` files (added up, shares by value); those files are left as they were
+- Notes → `data/note.json` · Tags → `data/tag.json` (shared by all portfolios, keyed by ticker)
+- Historical price series (incl. `THB=X` and fund NAVs) → cached in `data/history_cache/` for 12 hours
+- Thai fund code → id index → `data/fund-list.json` (refreshed daily)
 - UI preferences (column order & sort, pie/tag filters, chart range, sim mode,
-  active tab) are remembered in the browser via localStorage
+  active tab, active portfolio) are remembered in the browser via localStorage
 
 ## Getting started
 
@@ -123,9 +156,37 @@ Only **date**, **ticker**, and **action** are required; everything else is optio
 | Fee | `Fee`, `Commission`, `ค่าธรรมเนียม (USD)` |
 | Invested | `Cost`, `Invested`, `ต้นทุน (USD)` |
 | Note | `Note`, `Memo`, `หมายเหตุ` |
+| Asset type | `Asset type`, `ประเภทสินทรัพย์` — `stock` / `etf` / `fund` (`กองทุน`) / `crypto` |
+| Currency | `Currency`, `สกุลเงิน` — `USD` / `THB`. Without it, the currency named in any money header — Price, Total paid, Invested or Fee, e.g. `ต้นทุน (บาท)` or `ราคาที่จ่าย (USD)` (`THB`/`บาท` → THB) — else USD |
+| FX rate | `FX`, `Exchange rate` — THB per USD (optional) |
 
 > The UI labels the `Amount` field **Total paid** and the `Cost` field **Invested**, but
 > the parser still accepts the original header names for compatibility.
+
+**Choose what each ticker is** — after a CSV is parsed, a review screen lists every ticker before
+anything is saved. Each one is looked up as every kind of asset it could be — a US/global listing
+(`AAPL`), a Thai stock (`PTT` → `PTT.BK`), a coin (`BTC` → `BTC-USD`) and a Thai fund code — and the
+best match is preselected: the CSV's own asset type / currency when given, otherwise the listing
+whose price is closest to the price in the CSV. You confirm or change the **asset type** (and
+**US / Thailand** for stocks and ETFs) per ticker; the "Price now" column shows what each choice is
+priced at, and choices with no live price are flagged. Thai stocks are saved as `TICKER.BK`, and
+Thai stocks / funds are imported as paid in THB when the CSV doesn't state a currency.
+
+**Adding a CSV to a portfolio that already has data** ("Add a CSV to this portfolio" in the sidebar)
+adds only the new rows. A row counts as already there when its date, ticker, action, units and price
+(a split: date, ticker and ratio) match a saved one — then the **saved version is kept** and the CSV
+row is skipped. Identical rows are counted, so two identical buys in the CSV against one saved add one.
+Tickers already in the portfolio are preselected as they are saved (e.g. `PTT` → the saved `PTT.BK`),
+and the review shows how many rows are new and how many are skipped before you import.
+
+**Stock splits** are stored as one `Split` row with a ratio: `splitTo : splitFrom` (4:1 means each
+unit becomes 4; a 1:10 reverse split is 1:10). Units are multiplied, the cost basis is unchanged and
+no money moves. Exports that record a split as a **Sell + Split pair** (same ticker and day) are
+converted on import: the pair is removed and replaced by one ratio row (ratio = new units ÷ sold
+units). The ratio and date are checked against Yahoo's split history: a split within 7 days with a
+matching ratio is marked ✓ and Yahoo's exact ratio and date are used. Saved data with old pairs is
+converted the same way when it loads. In the Add/Edit form, choosing **Split** swaps the money
+fields for a **Split ratio (new : old)** input.
 
 Dates accept `DD/MM/YYYY`, `YYYY-MM-DD`, English month names, and Thai month
 names with Buddhist-era years (e.g. `31/กรกฎาคม/2566`).
@@ -142,14 +203,16 @@ portfolio-tracker/
 │   ├── hooks/anime.js           # anime.js + React glue (useAnime, useCountUp)
 │   ├── components/              # Sidebar, Dropzone, Donut, shared bits (icons, cards…)
 │   ├── pages/                   # Activity, Holdings, Performance, Simulate
-│   └── lib/                     # pure logic: CSV parsing, portfolio, performance, simulator, API
+│   └── lib/                     # pure logic: CSV parsing, assets & FX, portfolio, performance, simulator, API
 ├── server.js           # Express server: API + Vite (dev) or dist/ (prod)
-├── data/               # saved portfolio, cash, notes, tags, price cache — gitignored
-│   ├── transactions.json
-│   ├── cash.json
+├── data/               # portfolios, notes, tags, price cache — gitignored
+│   ├── portfolios.json
+│   ├── portfolios/<id>/transactions.json
+│   ├── cash_wallet.json
 │   ├── note.json
 │   ├── tag.json
-│   └── history/<SYM>.json
+│   ├── fund-list.json
+│   └── history_cache/<SYM>.json
 ├── csv/                # your CSV exports (gitignored)
 └── package.json
 ```
@@ -160,20 +223,27 @@ The Express server ([server.js](server.js)) exposes:
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/quotes?symbols=VOO,MSFT` | Live quotes from Yahoo Finance (library first, public chart endpoint as fallback when rate-limited). Also serves the `THB=X` exchange rate. |
-| `GET /api/history?symbol=VOO&from=2023-07-24` | Daily dividend/split-adjusted closes + dividend events since `from`, cached in `data/history/` for 12 hours. |
-| `GET` / `POST /api/transactions` | Load / save the parsed portfolio (`data/transactions.json`). Snapshot fields (`curValue`, `pl`) are stripped on save. |
-| `GET` / `POST /api/cash` | Load / save cash balances (`data/cash.json`, `{ USD, THB }`). |
+| `GET /api/quotes?symbols=VOO,BTC-USD,FUND:K-USA-A(A)` | Live quotes: Yahoo Finance (library first, public chart endpoint as fallback when rate-limited) and Finnomena for `FUND:` symbols. Also serves the `THB=X` exchange rate. Each quote carries its `currency` and `quoteType`. |
+| `GET /api/history?symbol=VOO&from=2023-07-24` | Daily dividend/split-adjusted closes (Thai funds: NAV) + dividend events + `currency` since `from`, cached in `data/history_cache/` for 12 hours. |
+| `GET` / `POST /api/portfolios` | List / create portfolios (`{ name, baseCurrency }`). |
+| `PATCH` / `DELETE /api/portfolios/:id` | Rename or change display currency / delete a portfolio and its files (the last one can't be deleted). |
+| `GET` / `POST /api/portfolios/:id/transactions` | Load / save a portfolio's transactions. Snapshot fields (`curValue`, `pl`) are stripped on save. |
+| `GET` / `POST /api/wallet` | Load / save the cash wallet (`{ balances: { THB, USD, EUR… }, shares: { <portfolio id>: % } }`; shares over 100% are refused). |
+| `GET` / `POST /api/portfolios/:id/cash` | Legacy per-portfolio cash (`{ USD, THB }`), only read once to build the wallet. |
 | `GET` / `POST /api/notes` | Load / save per-ticker notes (`data/note.json`, `{ TICKER: "note" }`). |
 | `GET` / `POST /api/tags` | Load / save per-ticker tags (`data/tag.json`, `{ TICKER: "tag1, tag2" }`). |
 
 ## How the numbers are calculated
 
+- **Currency**: every figure is in the portfolio's display currency. A trade's amounts are converted
+  at its own FX rate if given, otherwise at the `THB=X` close of the trade date. Live prices and
+  cash are converted at today's rate. On the Performance tab each day's holding values and the
+  QQQ/VOO benchmarks use that day's rate, so THB returns include the currency move.
+
 - **Invested (cost basis)** per ticker = Σ Invested of buys − Σ Invested of sells
-  (splits carry the basis over)
-- **Net invested** (summary card & chart line) = Σ Buy **Total paid** − Σ real **Sell
-  proceeds**. Split rows are excluded, and a Sell sharing its day and ticker with a
-  Split is treated as a split artifact and also skipped. Sell proceeds are estimated as
+  (a split multiplies the units and keeps the basis)
+- **Net invested** (summary card & chart line) = Σ Buy **Total paid** − Σ **Sell
+  proceeds**. Split rows move no money and are excluded. Sell proceeds are estimated as
   `price × shares` (the source sheet doesn't record actual proceeds).
 - **Current value** = live price × shares held
 - **Unrealized P/L** = current value − invested (open positions only; realized gains
@@ -193,9 +263,12 @@ The Express server ([server.js](server.js)) exposes:
   only shrinks by the fee (or grows by any shortfall you'd have to add). Target-weight
   mode solves the required buy by bisection.
 
-**Approximations:** sell proceeds are estimated as `price × shares`; positions held
-through a stock split are valued approximately before the split date (Yahoo's history is
-retroactively split-adjusted). Weekend trades roll to the next trading session.
+**Approximations:** sell proceeds are estimated as `price × shares`. Yahoo's history is
+retroactively split-adjusted, so the Performance tab counts units on today's post-split basis
+(each trade's units × every later split ratio). Weekend trades roll to the next trading session, and the
+Performance timeline follows US market days (crypto weekend moves show up on the next session).
+Thai fund NAVs are not adjusted for fund dividend payouts, so dividend-paying funds' returns are
+understated on the Performance tab.
 
 ## Theme & motion
 
@@ -211,4 +284,4 @@ is cleaned up when a component re-renders or unmounts.
 
 Your trade data never leaves your machine: the CSV is parsed in the browser, saved
 only to the local `data/` folder (gitignored along with `csv/`), and the only outbound
-requests are ticker symbols sent to Yahoo Finance for prices.
+requests are ticker symbols sent to Yahoo Finance and Thai fund codes sent to Finnomena for prices.

@@ -1,109 +1,275 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
 import * as api from "./lib/api.js";
-import { computeHoldings, applyLivePrices, computeSummary, fmtUSD, fmtPct, plClass, loadPref, savePref } from "./lib/portfolio.js";
+import { computeHoldings, applyLivePrices, computeSummary, fmtMoney, fmtSigned, fmtPct, plClass, loadPref, savePref } from "./lib/portfolio.js";
+import { makeConverter, CURRENCIES, ccySym } from "./lib/assets.js";
 import { computePerformance } from "./lib/performance.js";
 import { parseCSV, detectColumns, buildTransactions } from "./lib/parse.js";
 import { useAnime, fadeUp, REDUCED_MOTION } from "./hooks/anime.js";
-import { Card } from "./components/common.jsx";
-import Sidebar, { TABS } from "./components/Sidebar.jsx";
+import { Card, Icon } from "./components/common.jsx";
+import Sidebar, { TABS, ALL_ID } from "./components/Sidebar.jsx";
 import Dropzone from "./components/Dropzone.jsx";
+import ImportReview from "./components/ImportReview.jsx";
+import { reviewSymbols, buildImportReview, applyImportChoices, mergeImport } from "./lib/importReview.js";
+import { convertSplitPairs, checkSplitsWithYahoo } from "./lib/splits.js";
 import ActivityPage from "./pages/ActivityPage.jsx";
 import HoldingsPage from "./pages/HoldingsPage.jsx";
 import PerformancePage from "./pages/PerformancePage.jsx";
 import SimulatePage from "./pages/SimulatePage.jsx";
+import CashPage from "./pages/CashPage.jsx";
+import { CASH_ID, EXTRA_RATE_SYMBOLS, thbRates, cashValue, scaleBalances } from "./lib/wallet.js";
+
+const FX_FROM = "2010-01-01"; // one THB=X history fetch covers every trade date (cached server-side)
+
+// "Main" is not a stored portfolio: it is every portfolio combined. Its rows carry the portfolio
+// they belong to (pid) and their id there (srcId); edits are written back to that portfolio.
+const fromAll = ({ pid, srcId, id, ...t }) => ({ ...t, id: srcId });
 
 export default function App() {
-  // ---------- Data ----------
+  // ---------- Portfolios ----------
+  const [portfolios, setPortfolios] = useState([]);
+  const [activeId, setActiveIdState] = useState(() => loadPref("activePortfolio", ALL_ID));
+  const setActiveId = useCallback(id => { setActiveIdState(id); savePref("activePortfolio", id); }, []);
+  const isAll = activeId === ALL_ID;
+  const isCash = activeId === CASH_ID;                      // the cash wallet page
+  const portfolio = portfolios.find(p => p.id === activeId) || null;
+  const [allBase, setAllBase] = useState(() => loadPref("allBaseCurrency", "USD"));
+  const base = (isAll || isCash ? allBase : portfolio?.baseCurrency) === "THB" ? "THB" : "USD";
+  const pfIdsKey = portfolios.map(p => p.id).join(",");
+
+  // ---------- Data (of the active portfolio) ----------
   const [txs, setTxs] = useState([]);
   const [fileName, setFileName] = useState("");
+  const [fileNames, setFileNames] = useState({});             // Main: each portfolio's source file name
+  const [manual, setManual] = useState(false);                // "start empty" chosen on the dropzone
+  const [pendingImport, setPendingImport] = useState(null);   // { fileName, txs, rows, splits } awaiting the ticker review
+  const [importing, setImporting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);        // "Import CSV" chosen on a portfolio that has data
   const [quotes, setQuotes] = useState({});
   const [quotesAt, setQuotesAt] = useState(null);
-  const [cash, setCash] = useState({ USD: "0", THB: "0" });  // raw input strings
-  const [usdthb, setUsdthb] = useState(null);                 // THB per 1 USD
+  const [wallet, setWallet] = useState({ balances: {}, shares: {} }); // all cash: balances + each portfolio's %
+  const [walletQuotes, setWalletQuotes] = useState({});       // other currencies' THB rates (EURTHB=X…)
+  const [usdthb, setUsdthb] = useState(null);                 // THB per 1 USD, live
+  const [fx, setFx] = useState({ loading: false, at: null, failed: false }); // state of the live USD/THB fetch
+  const [fxSeries, setFxSeries] = useState([]);               // THB=X daily history
   const [notes, setNotes] = useState({});
   const [tags, setTags] = useState({});
   const [refreshKey, setRefreshKey] = useState(0);
-  const [perf, setPerf] = useState(null);                     // { txs, rk, status, data?, error? }
+  const [perf, setPerf] = useState(null);                     // { status, data?, error? }
   const [tab, setTabState] = useState(() => {
     const t = loadPref("activeTab", "tab-activity");
     return TABS.some(x => x.id === t) ? t : "tab-activity";
   });
   const setTab = useCallback(t => { setTabState(t); savePref("activeTab", t); }, []);
 
-  // Initial load: saved transactions, cash, FX rate, notes, tags
-  useEffect(() => {
-    api.loadSavedTransactions().then(saved => { if (saved) { setTxs(saved.txs); setFileName(saved.fileName); } });
-    api.loadCash().then(c => setCash({ USD: String(c.USD ?? 0), THB: String(c.THB ?? 0) }));
-    api.fetchUsdThb().then(setUsdthb);
-    api.loadNotes().then(n => setNotes(n || {}));
-    api.loadTags().then(t => setTags(t || {}));
+  // Live USD/THB (Yahoo THB=X): on load, on "Refresh prices" and from the rate button in the header.
+  // A failed fetch keeps the last rate.
+  const fetchFx = useCallback(() => {
+    setFx(f => ({ ...f, loading: true }));
+    api.fetchUsdThb()
+      .then(rate => {
+        if (rate) { setUsdthb(rate); setFx({ loading: false, at: new Date(), failed: false }); }
+        else setFx(f => ({ ...f, loading: false, failed: true }));
+      })
+      .catch(() => setFx(f => ({ ...f, loading: false, failed: true })));
   }, []);
 
-  // ---------- Derived ----------
-  const baseHoldings = useMemo(() => computeHoldings(txs), [txs]);
-  const tickersKey = baseHoldings.map(p => p.ticker).join(",");
-  const holdings = useMemo(() => applyLivePrices(baseHoldings, quotes), [baseHoldings, quotes]);
-  const summary = useMemo(() => computeSummary(txs, holdings), [txs, holdings]);
-  const live = Object.keys(quotes).length > 0 && quotesAt != null;
-  const cashUSD = (+cash.USD || 0) + (usdthb ? (+cash.THB || 0) / usdthb : 0);
-  const hasData = txs.length > 0;
-
-  // Live quotes whenever the set of tickers changes or "Refresh prices" is pressed
+  // Initial load: portfolio list, FX, notes, tags
   useEffect(() => {
-    if (!tickersKey) return;
+    api.loadPortfolios().then(list => {
+      if (!list?.length) return;
+      setPortfolios(list);
+      setActiveIdState(cur => {
+        const id = cur === ALL_ID || cur === CASH_ID || list.some(p => p.id === cur) ? cur : ALL_ID;
+        savePref("activePortfolio", id);
+        return id;
+      });
+    });
+    fetchFx();
+    api.fetchFxHistory(FX_FROM).then(setFxSeries);
+    api.loadNotes().then(n => setNotes(n || {}));
+    api.loadTags().then(t => setTags(t || {}));
+    api.loadWallet().then(setWallet);
+  }, []);
+
+  // Switching portfolio: load its transactions + cash, drop everything derived from the old one
+  const perfReq = useRef(null);
+  useEffect(() => {
+    if (!activeId) return;
     let cancelled = false;
-    api.fetchQuotes(tickersKey.split(",")).then(({ quotes, at }) => {
+    setTxs([]); setFileName(""); setManual(false); setPendingImport(null); setImportOpen(false); setQuotes({}); setQuotesAt(null);
+    setPerf(null); perfReq.current = null;
+    if (activeId === ALL_ID) {
+      // Main = every portfolio's transactions and cash added together
+      const ids = pfIdsKey ? pfIdsKey.split(",") : [];
+      if (!ids.length) return;
+      Promise.all(ids.map(id => api.loadSavedTransactions(id))).then(all => {
+        if (cancelled) return;
+        const names = {};
+        const merged = all.flatMap((saved, i) => {
+          names[ids[i]] = saved?.fileName || "";
+          return (saved?.txs || []).map(t => ({ ...t, pid: ids[i], srcId: t.id, id: ids[i] + "/" + t.id }));
+        });
+        setTxs(merged.sort((a, b) => a.date - b.date)); setFileNames(names);
+      });
+      return () => { cancelled = true; };
+    }
+    if (activeId === CASH_ID) return;
+    api.loadSavedTransactions(activeId).then(saved => {
+      if (!cancelled && saved) { setTxs(saved.txs); setFileName(saved.fileName); }
+    });
+    return () => { cancelled = true; };
+  }, [activeId, activeId === ALL_ID ? pfIdsKey : ""]);
+
+  // ---------- Derived ----------
+  const cv = useMemo(() => makeConverter(base, fxSeries, usdthb), [base, fxSeries, usdthb]);
+  const baseHoldings = useMemo(() => computeHoldings(txs, cv), [txs, cv]);
+  const symbolsKey = baseHoldings.map(p => p.symbol).join(",");
+  const holdings = useMemo(() => applyLivePrices(baseHoldings, quotes, cv), [baseHoldings, quotes, cv]);
+  const summary = useMemo(() => computeSummary(txs, holdings, cv), [txs, holdings, cv]);
+  const live = Object.keys(quotes).length > 0 && quotesAt != null;
+  // Cash: Main has the whole wallet, a portfolio its share of every currency
+  const rates = useMemo(() => thbRates(walletQuotes, usdthb), [walletQuotes, usdthb]);
+  const cashBalances = useMemo(() => (isAll ? wallet.balances : scaleBalances(wallet.balances, wallet.shares[activeId])),
+    [wallet, isAll, activeId]);
+  const cashShare = isAll ? null : +wallet.shares[activeId] || 0;
+  const cashBase = cashValue(cashBalances, rates, cv);
+  const hasData = !isCash && (txs.length > 0 || manual || isAll);
+  const showImport = !!portfolio && (!hasData || importOpen); // dropzone / ticker review instead of the pages
+  const money = useCallback(v => fmtMoney(v, base), [base]);
+
+  // THB rates of the cash currencies (USD/THB comes from THB=X): on load and on "Refresh prices"
+  useEffect(() => {
+    let cancelled = false;
+    api.fetchQuotes(EXTRA_RATE_SYMBOLS).then(({ quotes }) => { if (!cancelled) setWalletQuotes(q => ({ ...q, ...quotes })); });
+    return () => { cancelled = true; };
+  }, [refreshKey]);
+
+  const saveWallet = async w => { const saved = await api.saveWallet(w); setWallet(saved); };
+
+  // Live quotes whenever the set of symbols changes or "Refresh prices" is pressed
+  useEffect(() => {
+    if (!symbolsKey) return;
+    let cancelled = false;
+    api.fetchQuotes(symbolsKey.split(",")).then(({ quotes, at }) => {
       if (cancelled) return;
       setQuotes(quotes); setQuotesAt(Object.keys(quotes).length ? at : null);
     });
     return () => { cancelled = true; };
-  }, [tickersKey, refreshKey]);
+  }, [symbolsKey, refreshKey]);
 
   // Performance is heavy (fetches years of history) → compute lazily when its page is open.
-  // The request keeps running if you leave the page; only a newer request (new data or
-  // "Refresh prices") supersedes it. A failed request is retried on the next visit.
-  const perfReq = useRef(null);
+  // The request keeps running if you leave the page; only a newer request (new data, another
+  // base currency or "Refresh prices") supersedes it. A failed request is retried on the next visit.
   useEffect(() => {
-    if (tab !== "tab-performance" || !txs.length) return;
+    if (tab !== "tab-performance") return;
+    if (!txs.length) { perfReq.current = null; setPerf({ status: "empty" }); return; }
     const cur = perfReq.current;
-    if (cur && cur.txs === txs && cur.rk === refreshKey && !cur.failed) return;
-    const req = { txs, rk: refreshKey, failed: false };
+    if (cur && cur.txs === txs && cur.rk === refreshKey && cur.base === base && !cur.failed) return;
+    const req = { txs, rk: refreshKey, base, failed: false };
     perfReq.current = req;
-    setPerf({ txs, rk: refreshKey, status: "loading" });
-    computePerformance(txs)
-      .then(data => { if (perfReq.current === req) setPerf({ txs, rk: refreshKey, status: "ok", data }); })
+    setPerf({ status: "loading" });
+    computePerformance(txs, base)
+      .then(data => { if (perfReq.current === req) setPerf({ status: "ok", data }); })
       .catch(e => {
         req.failed = true;
-        if (perfReq.current === req) setPerf({ txs, rk: refreshKey, status: "error", error: e.message });
+        if (perfReq.current === req) setPerf({ status: "error", error: e.message });
       });
-  }, [tab, txs, refreshKey]);
+  }, [tab, txs, refreshKey, base]);
 
   // ---------- Actions ----------
   const updateTxs = useCallback(next => {
     const sorted = next.slice().sort((a, b) => a.date - b.date);
+    if (activeId === ALL_ID) {
+      // Write back only the portfolios whose rows changed (added, edited, deleted or moved)
+      const group = list => {
+        const g = {};
+        for (const t of list) (g[t.pid] ||= []).push(t);
+        return g;
+      };
+      const before = group(txs), after = group(sorted);
+      for (const pid of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        const a = before[pid] || [], b = after[pid] || [];
+        if (a.length === b.length && a.every((t, i) => t === b[i])) continue;
+        api.saveTransactions(pid, b.map(fromAll), fileNames[pid] || "added in app");
+      }
+    } else api.saveTransactions(activeId, sorted, fileName);
     setTxs(sorted);
-    api.saveTransactions(sorted, fileName);
-  }, [fileName]);
+  }, [activeId, fileName, fileNames, txs]);
 
   const handleFile = useCallback(file => {
     const reader = new FileReader();
-    reader.onload = e => {
+    reader.onload = async e => {
       const rows = parseCSV(e.target.result);
       const det = detectColumns(rows);
       if (!det) { alert("Could not find columns for date / ticker / action in this CSV. Check the header row."); return; }
       const parsed = buildTransactions(rows, det);
       if (!parsed.length) { alert("Header found, but no valid transaction rows could be parsed."); return; }
-      setTxs(parsed); setFileName(file.name);
-      api.saveTransactions(parsed, file.name);
+      // Look every ticker up as each kind of asset it could be, then let the user confirm per ticker
+      setImporting(true);
+      // Sell + Split pairs (the sheet's way of recording a split) → one Split row with a ratio,
+      // checked against Yahoo's split history
+      const paired = convertSplitPairs(parsed);
+      const { txs: withSplits, checks } = await checkSplitsWithYahoo(paired.txs, paired.converted,
+        (sym, from) => api.fetchHistory(sym, from));
+      const { quotes: q } = await api.fetchQuotes(reviewSymbols(withSplits));
+      setImporting(false);
+      setPendingImport({ fileName: file.name, txs: withSplits, rows: buildImportReview(withSplits, q, cv.live, txs), splits: checks });
     };
     reader.readAsText(file, "UTF-8");
-  }, []);
+  }, [activeId, cv, txs]);
 
-  const reset = () => { setTxs([]); setFileName(""); setQuotes({}); setQuotesAt(null); setPerf(null); perfReq.current = null; };
-  const refresh = () => setRefreshKey(k => k + 1);
+  // The CSV is added to what the portfolio already has; rows already there keep the saved version
+  const commitImport = (parsed, name, choices) => {
+    const { txs: merged } = mergeImport(txs, applyImportChoices(parsed, choices));
+    const fname = txs.length && fileName ? fileName : name;
+    setPendingImport(null); setImportOpen(false);
+    setTxs(merged); setFileName(fname);
+    api.saveTransactions(activeId, merged, fname);
+  };
+
+  const openImport = () => { setImportOpen(true); setPendingImport(null); };
+  const cancelImport = () => { setImportOpen(false); setPendingImport(null); };
+  const refresh = () => { setRefreshKey(k => k + 1); fetchFx(); };
 
   const updateTags = useCallback(next => { setTags(next); api.saveTags(next); }, []);
+
+  const createPortfolio = async () => {
+    const name = prompt("Name of the new portfolio (e.g. Crypto, Thai funds, Retirement)");
+    if (!name?.trim()) return;
+    try {
+      const p = await api.createPortfolio(name.trim(), base);
+      setPortfolios(ps => [...ps, p]);
+      setActiveId(p.id);
+    } catch (e) { alert("Could not create the portfolio: " + e.message); }
+  };
+  const renamePortfolio = async () => {
+    if (!portfolio) return;
+    const name = prompt("Rename portfolio", portfolio.name);
+    if (!name?.trim() || name.trim() === portfolio.name) return;
+    try {
+      const p = await api.updatePortfolio(portfolio.id, { name: name.trim() });
+      setPortfolios(ps => ps.map(x => (x.id === p.id ? p : x)));
+    } catch (e) { alert("Could not rename: " + e.message); }
+  };
+  const deletePortfolio = async () => {
+    if (!portfolio || portfolios.length < 2) return;
+    if (!confirm(`Delete the portfolio "${portfolio.name}" and all of its ${txs.length} transactions? This can't be undone. Its share of the cash goes back to unallocated.`)) return;
+    try {
+      await api.deletePortfolio(portfolio.id);
+      const rest = portfolios.filter(x => x.id !== portfolio.id);
+      setPortfolios(rest);
+      setWallet(w => { const { [portfolio.id]: _, ...shares } = w.shares; return { ...w, shares }; });
+      setActiveId(rest[0].id);
+    } catch (e) { alert("Could not delete: " + e.message); }
+  };
+  const setBase = async ccy => {
+    if (ccy === base) return;
+    if (isAll || isCash) { setAllBase(ccy); savePref("allBaseCurrency", ccy); return; }
+    if (!portfolio) return;
+    setPortfolios(ps => ps.map(x => (x.id === portfolio.id ? { ...x, baseCurrency: ccy } : x)));
+    api.updatePortfolio(portfolio.id, { baseCurrency: ccy }).catch(() => {});
+  };
 
   // ---------- Animations ----------
   const mainRef = useRef(null);
@@ -132,35 +298,77 @@ export default function App() {
   return (
     <div className={"app" + (hasData ? " has-data" : "")}>
       <Sidebar tab={tab} setTab={setTab} hasData={hasData} live={live} quotesAt={quotesAt}
-        onRefresh={refresh} onReset={reset} />
+        onRefresh={refresh} onReset={isAll || isCash ? null : openImport} cashMode={isCash}
+        portfolios={portfolios} activeId={activeId} onSelect={setActiveId}
+        onCreate={createPortfolio} onRename={renamePortfolio} onDelete={deletePortfolio} />
       <main className="main" ref={mainRef}>
         <div className="container">
-          {!hasData && <Dropzone onFile={handleFile} />}
-          {hasData && (
+          {showImport && pendingImport && (
+            <ImportReview fileName={pendingImport.fileName} rows={pendingImport.rows} splits={pendingImport.splits}
+              txs={pendingImport.txs} existing={txs}
+              onConfirm={choices => commitImport(pendingImport.txs, pendingImport.fileName, choices)}
+              onCancel={() => setPendingImport(null)} />
+          )}
+          {showImport && !pendingImport && (importing
+            ? <div className="empty"><span className="spinner" /> Looking up each ticker (stock, Thai stock, crypto, Thai fund)…</div>
+            : <Dropzone portfolioName={portfolio.name} onFile={handleFile} onManual={() => setManual(true)}
+                existing={txs.length} onCancel={importOpen ? cancelImport : null} />)}
+          {((hasData && !showImport) || isCash) && (
             <>
-              <header className="page-head"><h1>{pageTitle}</h1></header>
+              <header className="page-head">
+                <div>
+                  <div className="page-kicker">{isCash ? "All your cash, in any currency"
+                    : isAll ? `Main · all ${portfolios.length} portfolios combined` : portfolio?.name}</div>
+                  <h1>{isCash ? "Cash" : pageTitle}</h1>
+                </div>
+                <div className="head-right">
+                <div className={"fx-rate" + (fx.failed ? " fx-failed" : "")}
+                  title={fx.at ? "Yahoo Finance THB=X · fetched " + fx.at.toLocaleTimeString() : "Yahoo Finance THB=X"}>
+                  <span>1 USD = <b>{usdthb ? usdthb.toFixed(2) : "–"}</b> THB</span>
+                  {fx.at && <span className="fx-at">· {fx.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
+                  {fx.failed && <span className="fx-at">· couldn't fetch{usdthb ? ", showing last rate" : ""}</span>}
+                  <button type="button" className={"fx-refresh" + (fx.loading ? " spinning" : "")} onClick={isCash ? refresh : fetchFx}
+                    disabled={fx.loading} title={isCash ? "Fetch the latest exchange rates" : "Fetch the latest USD/THB rate"}><Icon.refresh /></button>
+                </div>
+                <div className="ccy-switch" title="Currency every total on this portfolio is shown in">
+                  <span>Show in</span>
+                  <div className="sim-modes">
+                    {CURRENCIES.map(c => (
+                      <button key={c} className={"sim-mode-btn" + (base === c ? " active" : "")} onClick={() => setBase(c)}>
+                        {ccySym(c)} {c}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                </div>
+              </header>
+              {isCash ? (
+                <CashPage wallet={wallet} portfolios={portfolios} rates={rates} cv={cv} onSave={saveWallet} />
+              ) : <>
               <div className="cards" ref={cardsRef}>
-                <Card label={summary.anyLive ? "Current value (live)" : "Current value (from CSV)"}
-                  value={summary.curValue} format={v => "$" + fmtUSD(v)} />
-                <Card label="Net invested (buys − sells)" value={summary.netInvested} format={v => "$" + fmtUSD(v)} />
+                <Card label={summary.anyLive || !txs.length ? "Current value (live)" : "Current value (from CSV)"}
+                  value={summary.curValue} format={money} />
+                <Card label="Net invested (buys − sells)" value={summary.netInvested} format={money} />
                 <Card label="Unrealized P/L" value={summary.unreal} cls={plClass(summary.unreal)}
-                  format={v => (v >= 0 ? "+$" : "-$") + fmtUSD(Math.abs(v))}
+                  format={v => fmtSigned(v, base)}
                   delta={fmtPct(summary.unrealPct)} deltaCls={plClass(summary.unreal)} />
               </div>
 
               <div className={"tab-page" + (tab === "tab-activity" ? " active" : "")} ref={el => (pageRefs.current["tab-activity"] = el)}>
-                <ActivityPage active={tab === "tab-activity"} txs={txs} onChange={updateTxs} />
+                <ActivityPage active={tab === "tab-activity"} txs={txs} onChange={updateTxs} cv={cv} holdings={holdings}
+                  portfolios={isAll ? portfolios : null} />
               </div>
               <div className={"tab-page" + (tab === "tab-holdings" ? " active" : "")} ref={el => (pageRefs.current["tab-holdings"] = el)}>
-                <HoldingsPage active={tab === "tab-holdings"} holdings={holdings} cash={cash} setCash={setCash}
-                  usdthb={usdthb} cashUSD={cashUSD} notes={notes} setNotes={setNotes} tags={tags} onTagsChange={updateTags} />
+                <HoldingsPage active={tab === "tab-holdings"} holdings={holdings}
+                  cashBalances={cashBalances} cashShare={cashShare} rates={rates} onOpenCash={() => setActiveId(CASH_ID)} cv={cv} cashBase={cashBase} notes={notes} setNotes={setNotes} tags={tags} onTagsChange={updateTags} />
               </div>
               <div className={"tab-page" + (tab === "tab-performance" ? " active" : "")} ref={el => (pageRefs.current["tab-performance"] = el)}>
                 <PerformancePage active={tab === "tab-performance"} perf={perf} />
               </div>
               <div className={"tab-page" + (tab === "tab-simulate" ? " active" : "")} ref={el => (pageRefs.current["tab-simulate"] = el)}>
-                <SimulatePage active={tab === "tab-simulate"} holdings={holdings} cashUSD={cashUSD} quotes={quotes} />
+                <SimulatePage active={tab === "tab-simulate"} holdings={holdings} cashBase={cashBase} base={base} />
               </div>
+              </>}
             </>
           )}
         </div>

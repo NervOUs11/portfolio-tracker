@@ -10,10 +10,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, "data");
-const TX_FILE = path.join(DATA_DIR, "transactions.json");
 
 app.use(express.json({ limit: "5mb" }));
 const DEV = process.argv.includes("--dev");
+
+const readJSON = (file, fallback) => {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
+};
+const writeJSON = (file, value) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value, null, 2));
+};
+const UA = { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" };
 
 // ---- Live quotes from Yahoo Finance ----
 async function quotesViaLibrary(symbols) {
@@ -25,6 +33,7 @@ async function quotesViaLibrary(symbols) {
       price: q.regularMarketPrice ?? null,
       changePercent: q.regularMarketChangePercent ?? null,
       currency: q.currency ?? "USD",
+      quoteType: q.quoteType ?? null,
       marketState: q.marketState ?? null,
     };
   }
@@ -38,7 +47,7 @@ async function quotesViaChart(symbols) {
   await Promise.all(symbols.map(async (sym) => {
     try {
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=1d&interval=1d`;
-      const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" } });
+      const res = await fetch(url, { headers: UA });
       if (!res.ok) return;
       const meta = (await res.json())?.chart?.result?.[0]?.meta;
       if (!meta || meta.regularMarketPrice == null) return;
@@ -47,6 +56,7 @@ async function quotesViaChart(symbols) {
         price: meta.regularMarketPrice,
         changePercent: prev ? (meta.regularMarketPrice - prev) / prev * 100 : null,
         currency: meta.currency ?? "USD",
+        quoteType: meta.instrumentType ?? null,
         marketState: null,
       };
     } catch { /* skip symbol */ }
@@ -54,84 +64,326 @@ async function quotesViaChart(symbols) {
   return out;
 }
 
-// GET /api/quotes?symbols=VOO,MSFT,AAPL
+// ---- Thai mutual funds (NAV from Finnomena's public fund API) ----
+// Fund symbols travel as "FUND:<code>", e.g. FUND:K-USA-A(A). NAVs are in THB.
+const FUND_PREFIX = "FUND:";
+const FUND_API = "https://www.finnomena.com/fn3/api/fund";
+const FUND_LIST_FILE = path.join(DATA_DIR, "fund-list.json");
+let fundIndex = null; // { fetchedAt, map: { CODE: fund_id }, funds: [{ code, name }] }
+
+async function loadFundIndex() {
+  const fresh = idx => idx?.funds && Date.now() - idx.fetchedAt < 24 * 3600e3;
+  if (!fresh(fundIndex)) fundIndex = readJSON(FUND_LIST_FILE, null);
+  if (!fresh(fundIndex)) {
+    const r = await fetch(`${FUND_API}/public/list`, { headers: UA });
+    if (!r.ok) throw new Error("fund list HTTP " + r.status);
+    const list = await r.json();
+    const map = {}, funds = [];
+    for (const f of list) if (f.short_code && f.id) {
+      map[f.short_code.toUpperCase()] = f.id;
+      funds.push({ code: f.short_code, name: f.name_th || "" });
+    }
+    fundIndex = { fetchedAt: Date.now(), map, funds };
+    writeJSON(FUND_LIST_FILE, fundIndex);
+  }
+  return fundIndex;
+}
+
+async function fundIdFor(code) {
+  return (await loadFundIndex()).map[code.toUpperCase()] || null;
+}
+
+async function fundQuotes(symbols) {
+  const out = {};
+  await Promise.all(symbols.map(async (sym) => {
+    try {
+      const id = await fundIdFor(sym.slice(FUND_PREFIX.length));
+      if (!id) return;
+      const r = await fetch(`${FUND_API}/v2/public/funds/${id}/latest`, { headers: UA });
+      if (!r.ok) return;
+      const d = (await r.json())?.data;
+      if (d?.value == null) return;
+      out[sym] = {
+        price: d.value, changePercent: d.d_change ?? null, currency: "THB",
+        quoteType: "THAIFUND", marketState: null, navDate: d.date?.slice(0, 10) ?? null,
+      };
+    } catch { /* skip fund */ }
+  }));
+  return out;
+}
+
+async function fundHistory(code, fromISO) {
+  const id = await fundIdFor(code);
+  if (!id) throw new Error("unknown Thai fund code");
+  const r = await fetch(`${FUND_API}/v2/public/funds/${id}/nav/q?range=MAX`, { headers: UA });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const navs = (await r.json())?.data?.navs || [];
+  return navs
+    .map(n => ({ date: String(n.date).slice(0, 10), close: n.value }))
+    .filter(x => x.close != null && x.date >= fromISO);
+}
+
+// ---- Symbol search for the transaction form's ticker dropdown ----
+// GET /api/search?q=app&type=stock|etf|crypto|fund → { results: [{ symbol, name, exchange }] }
+// Thai funds: matched locally against Finnomena's fund list (code first, then Thai name).
+// Everything else: Yahoo's search, filtered to the asset type.
+const YAHOO_TYPES = { stock: ["EQUITY"], etf: ["ETF"], crypto: ["CRYPTOCURRENCY"] };
+
+app.get("/api/search", async (req, res) => {
+  const q = String(req.query.q || "").trim().slice(0, 40);
+  const type = String(req.query.type || "stock");
+  if (!q) return res.json({ results: [] });
+  try {
+    if (type === "fund") {
+      const { funds } = await loadFundIndex();
+      const Q = q.toUpperCase();
+      const rank = f => {
+        const c = f.code.toUpperCase();
+        if (c === Q) return 0;
+        if (c.startsWith(Q)) return 1;
+        if (c.includes(Q)) return 2;
+        if (f.name.toUpperCase().includes(Q)) return 3;
+        return -1;
+      };
+      const results = funds.map(f => [rank(f), f]).filter(([r]) => r >= 0)
+        .sort((a, b) => a[0] - b[0] || a[1].code.length - b[1].code.length)
+        .slice(0, 12).map(([, f]) => ({ symbol: f.code, name: f.name, exchange: "Thai fund" }));
+      return res.json({ results });
+    }
+    const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}`
+      + "&quotesCount=15&newsCount=0&listsCount=0";
+    const r = await fetch(url, { headers: UA });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const allowed = YAHOO_TYPES[type] || YAHOO_TYPES.stock;
+    const results = ((await r.json())?.quotes || [])
+      .filter(x => x.symbol && allowed.includes(x.quoteType))
+      .slice(0, 10)
+      .map(x => ({ symbol: x.symbol, name: x.shortname || x.longname || "", exchange: x.exchDisp || "" }));
+    res.json({ results });
+  } catch (e) {
+    res.status(502).json({ error: "search failed: " + e.message, results: [] });
+  }
+});
+
+// GET /api/quotes?symbols=VOO,BTC-USD,FUND:K-USA-A(A)
 app.get("/api/quotes", async (req, res) => {
   const symbols = (req.query.symbols || "")
     .split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
   if (!symbols.length) return res.status(400).json({ error: "symbols query param required" });
+  const funds = symbols.filter(s => s.startsWith(FUND_PREFIX));
+  const yahoo = symbols.filter(s => !s.startsWith(FUND_PREFIX));
   let quotes = {};
-  try { quotes = await quotesViaLibrary(symbols); }
-  catch { quotes = await quotesViaChart(symbols); }
+  if (yahoo.length) {
+    try { quotes = await quotesViaLibrary(yahoo); } catch { /* fall through to chart */ }
+    const missing = yahoo.filter(s => !quotes[s]);
+    if (missing.length) Object.assign(quotes, await quotesViaChart(missing));
+  }
+  if (funds.length) Object.assign(quotes, await fundQuotes(funds));
   if (!Object.keys(quotes).length)
-    return res.status(502).json({ error: "Yahoo Finance request failed for all symbols" });
+    return res.status(502).json({ error: "Price request failed for all symbols" });
   res.json({ quotes, fetchedAt: new Date().toISOString() });
 });
 
-// ---- Historical daily closes (for the Performance tab) ----
-// GET /api/history?symbol=VOO&from=2023-07-24 → { series: [{date, close}, …] }
-// Uses dividend/split-adjusted closes; cached in data/history/<SYM>.json for 12h.
-const HIST_DIR = path.join(DATA_DIR, "history");
+// ---- Historical daily closes (for the Performance tab and FX conversion) ----
+// GET /api/history?symbol=VOO&from=2023-07-24 → { series: [{date, close}, …], dividends, splits, currency }
+// Yahoo: dividend/split-adjusted closes. Thai funds: daily NAV. Cached in data/history_cache/ for 12h
+// (only a cache: safe to delete, it is refetched on demand).
+const HIST_DIR = path.join(DATA_DIR, "history_cache");
+// The cache used to live in data/history/ — move it over once instead of refetching everything
+{
+  const old = path.join(DATA_DIR, "history");
+  if (fs.existsSync(old) && !fs.existsSync(HIST_DIR)) {
+    try { fs.renameSync(old, HIST_DIR); } catch { /* refetched on demand */ }
+  }
+}
 
 app.get("/api/history", async (req, res) => {
   const symbol = (req.query.symbol || "").trim().toUpperCase();
-  if (!/^[A-Z0-9.\-]{1,12}$/.test(symbol)) return res.status(400).json({ error: "valid symbol required" });
-  const fromSec = Math.floor(new Date(req.query.from || "2020-01-01").getTime() / 1000);
-  const file = path.join(HIST_DIR, symbol + ".json");
+  const isFund = symbol.startsWith(FUND_PREFIX);
+  const valid = isFund
+    ? /^[A-Z0-9.&()+\-\/ ]{1,40}$/.test(symbol.slice(FUND_PREFIX.length))
+    : /^[A-Z0-9.\-=^]{1,20}$/.test(symbol);
+  if (!valid) return res.status(400).json({ error: "valid symbol required" });
+  const fromISO = new Date(req.query.from || "2020-01-01").toISOString().slice(0, 10);
+  const fromSec = Math.floor(new Date(fromISO).getTime() / 1000);
+  const file = path.join(HIST_DIR, symbol.replace(/[^A-Z0-9.\-=]/g, "_") + ".json");
+
+  const cached = readJSON(file, null);
+  if (cached?.v === 4 && cached.fromSec <= fromSec && Date.now() - cached.fetchedAt < 12 * 3600e3)
+    return res.json(cached);
 
   try {
-    const cached = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (cached.v === 2 && cached.fromSec <= fromSec && Date.now() - cached.fetchedAt < 12 * 3600e3)
-      return res.json(cached);
-  } catch { /* no usable cache */ }
-
-  try {
-    const now = Math.floor(Date.now() / 1000);
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}`
-      + `?period1=${fromSec}&period2=${now}&interval=1d&events=div`;
-    const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" } });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const result = (await r.json())?.chart?.result?.[0];
-    const ts = result?.timestamp || [];
-    const close = result?.indicators?.quote?.[0]?.close || [];
-    const adj = result?.indicators?.adjclose?.[0]?.adjclose;
-    const series = ts
-      .map((t, i) => ({ date: new Date(t * 1000).toISOString().slice(0, 10), close: adj?.[i] ?? close[i] }))
-      .filter(x => x.close != null);
+    let series, dividends = [], splits = [], currency;
+    if (isFund) {
+      series = await fundHistory(symbol.slice(FUND_PREFIX.length), fromISO);
+      currency = "THB";
+    } else {
+      const now = Math.floor(Date.now() / 1000);
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}`
+        + `?period1=${fromSec}&period2=${now}&interval=1d&events=div%7Csplit`;
+      const r = await fetch(url, { headers: UA });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const result = (await r.json())?.chart?.result?.[0];
+      const ts = result?.timestamp || [];
+      const close = result?.indicators?.quote?.[0]?.close || [];
+      const adj = result?.indicators?.adjclose?.[0]?.adjclose;
+      series = ts
+        .map((t, i) => ({ date: new Date(t * 1000).toISOString().slice(0, 10), close: adj?.[i] ?? close[i] }))
+        .filter(x => x.close != null);
+      dividends = Object.values(result?.events?.dividends || {})
+        .map(d => ({ date: new Date(d.date * 1000).toISOString().slice(0, 10), amount: d.amount }))
+        .sort((a, b) => (a.date < b.date ? -1 : 1));
+      // Splits: { date, numerator, denominator } — 4:1 → numerator 4, denominator 1
+      splits = Object.values(result?.events?.splits || {})
+        .map(x => ({ date: new Date(x.date * 1000).toISOString().slice(0, 10), numerator: x.numerator, denominator: x.denominator }))
+        .filter(x => x.numerator > 0 && x.denominator > 0)
+        .sort((a, b) => (a.date < b.date ? -1 : 1));
+      currency = result?.meta?.currency || "USD";
+    }
     if (!series.length) throw new Error("no data");
-    const dividends = Object.values(result?.events?.dividends || {})
-      .map(d => ({ date: new Date(d.date * 1000).toISOString().slice(0, 10), amount: d.amount }))
-      .sort((a, b) => (a.date < b.date ? -1 : 1));
-    const payload = { v: 2, symbol, fromSec, fetchedAt: Date.now(), series, dividends };
-    fs.mkdirSync(HIST_DIR, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(payload));
+    const payload = { v: 4, symbol, fromSec, fetchedAt: Date.now(), currency, series, dividends, splits };
+    writeJSON(file, payload);
     res.json(payload);
   } catch (e) {
     res.status(502).json({ error: `history fetch failed for ${symbol}: ` + e.message });
   }
 });
 
-// ---- Cash balances (USD + THB) stored in data/cash.json ----
-const CASH_FILE = path.join(DATA_DIR, "cash.json");
+// ---- Portfolios ----
+// data/portfolios.json → { portfolios: [{ id, name, baseCurrency, createdAt }] }
+// data/portfolios/<id>/transactions.json + cash.json
+const PF_FILE = path.join(DATA_DIR, "portfolios.json");
+const PF_DIR = path.join(DATA_DIR, "portfolios");
+const CURRENCIES = ["USD", "THB"];
 
-app.get("/api/cash", (req, res) => {
-  if (!fs.existsSync(CASH_FILE)) return res.json({ USD: 0, THB: 0 });
-  res.type("json").send(fs.readFileSync(CASH_FILE, "utf8"));
+function loadPortfolios() {
+  const idx = readJSON(PF_FILE, null);
+  if (idx && Array.isArray(idx.portfolios)) return idx;
+  // First run on the multi-portfolio layout: the old single portfolio becomes "Main".
+  // The legacy files are copied, not moved, so nothing is lost.
+  const main = { id: "main", name: "Main", baseCurrency: "USD", createdAt: new Date().toISOString() };
+  const dir = path.join(PF_DIR, main.id);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of ["transactions.json", "cash.json"]) {
+    const legacy = path.join(DATA_DIR, f);
+    if (fs.existsSync(legacy)) fs.copyFileSync(legacy, path.join(dir, f));
+  }
+  const fresh = { portfolios: [main] };
+  writeJSON(PF_FILE, fresh);
+  return fresh;
+}
+
+const cleanName = n => String(n || "").trim().slice(0, 60);
+
+app.get("/api/portfolios", (req, res) => res.json(loadPortfolios()));
+
+app.post("/api/portfolios", (req, res) => {
+  const name = cleanName(req.body?.name);
+  if (!name) return res.status(400).json({ error: "name required" });
+  const baseCurrency = CURRENCIES.includes(req.body?.baseCurrency) ? req.body.baseCurrency : "USD";
+  const idx = loadPortfolios();
+  const p = { id: "p" + Date.now().toString(36), name, baseCurrency, createdAt: new Date().toISOString() };
+  idx.portfolios.push(p);
+  writeJSON(PF_FILE, idx);
+  fs.mkdirSync(path.join(PF_DIR, p.id), { recursive: true });
+  res.json(p);
 });
 
-app.post("/api/cash", (req, res) => {
+// Every /api/portfolios/:id route requires an id that exists in the index
+app.param("id", (req, res, next, id) => {
+  const p = loadPortfolios().portfolios.find(x => x.id === id);
+  if (!p) return res.status(404).json({ error: "portfolio not found" });
+  req.portfolio = p;
+  req.pfDir = path.join(PF_DIR, p.id);
+  next();
+});
+
+app.patch("/api/portfolios/:id", (req, res) => {
+  const idx = loadPortfolios();
+  const p = idx.portfolios.find(x => x.id === req.portfolio.id);
+  if (req.body?.name != null) { const n = cleanName(req.body.name); if (n) p.name = n; }
+  if (CURRENCIES.includes(req.body?.baseCurrency)) p.baseCurrency = req.body.baseCurrency;
+  writeJSON(PF_FILE, idx);
+  res.json(p);
+});
+
+app.delete("/api/portfolios/:id", (req, res) => {
+  const idx = loadPortfolios();
+  if (idx.portfolios.length <= 1) return res.status(400).json({ error: "can't delete the last portfolio" });
+  idx.portfolios = idx.portfolios.filter(x => x.id !== req.portfolio.id);
+  writeJSON(PF_FILE, idx);
+  fs.rmSync(req.pfDir, { recursive: true, force: true });
+  res.json({ ok: true });
+});
+
+app.get("/api/portfolios/:id/transactions", (req, res) =>
+  res.json(readJSON(path.join(req.pfDir, "transactions.json"), null)));
+
+app.post("/api/portfolios/:id/transactions", (req, res) => {
+  writeJSON(path.join(req.pfDir, "transactions.json"), req.body);
+  res.json({ ok: true });
+});
+
+app.get("/api/portfolios/:id/cash", (req, res) =>
+  res.json(readJSON(path.join(req.pfDir, "cash.json"), { USD: 0, THB: 0 })));
+
+app.post("/api/portfolios/:id/cash", (req, res) => {
   const { USD = 0, THB = 0 } = req.body || {};
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(CASH_FILE, JSON.stringify({ USD: +USD || 0, THB: +THB || 0 }, null, 2));
-  res.json({ ok: true, file: "data/cash.json" });
+  writeJSON(path.join(req.pfDir, "cash.json"), { USD: +USD || 0, THB: +THB || 0 });
+  res.json({ ok: true });
 });
 
-// ---- Per-ticker notes stored in data/note.json ({ TICKER: "note", … }) ----
+// ---- Cash wallet: data/cash_wallet.json ----
+// { balances: { THB: 120000, USD: 3000, EUR: 50, … }, shares: { <portfolio id>: 40, … } }
+// All cash lives here, in any currency, as plain balances (no history). Each portfolio's cash is its
+// share (%) of the wallet; what isn't given to a portfolio is unallocated.
+const WALLET_FILE = path.join(DATA_DIR, "cash_wallet.json");
+const CCY_RE = /^[A-Z]{3}$/;
+
+function cleanWallet(w) {
+  const balances = {}, shares = {};
+  for (const [c, v] of Object.entries(w?.balances || {})) if (CCY_RE.test(c) && isFinite(+v)) balances[c] = +v;
+  const ids = new Set(loadPortfolios().portfolios.map(p => p.id));
+  for (const [id, v] of Object.entries(w?.shares || {}))
+    if (ids.has(id) && +v > 0) shares[id] = Math.min(100, +v);
+  return { balances, shares };
+}
+
+// First run: the portfolios' old cash.json balances are added up into the wallet, and each portfolio
+// gets the share of it it had (by value, at the last cached USD/THB close). The old files are kept.
+function loadWallet() {
+  const w = readJSON(WALLET_FILE, null);
+  if (w) return cleanWallet(w);
+  const pfs = loadPortfolios().portfolios;
+  const fxClose = readJSON(path.join(HIST_DIR, "THB=X.json"), null)?.series?.at(-1)?.close || 33;
+  const balances = {}, value = {};
+  for (const p of pfs) {
+    const c = readJSON(path.join(PF_DIR, p.id, "cash.json"), {});
+    for (const ccy of ["USD", "THB"]) if (+c[ccy]) balances[ccy] = (balances[ccy] || 0) + +c[ccy];
+    value[p.id] = (+c.USD || 0) * fxClose + (+c.THB || 0);
+  }
+  const total = Object.values(value).reduce((s, v) => s + v, 0);
+  const shares = {};
+  if (total > 0) for (const p of pfs) if (value[p.id] > 0) shares[p.id] = Math.round(value[p.id] / total * 10000) / 100;
+  const fresh = { balances, shares };
+  writeJSON(WALLET_FILE, fresh);
+  return fresh;
+}
+
+app.get("/api/wallet", (req, res) => res.json(loadWallet()));
+
+app.post("/api/wallet", (req, res) => {
+  const w = cleanWallet(req.body);
+  const sum = Object.values(w.shares).reduce((s, v) => s + v, 0);
+  if (sum > 100.0001) return res.status(400).json({ error: "shares add up to more than 100%" });
+  writeJSON(WALLET_FILE, w);
+  res.json(w);
+});
+
+// ---- Per-ticker notes stored in data/note.json ({ TICKER: "note", … }) — shared by all portfolios ----
 const NOTE_FILE = path.join(DATA_DIR, "note.json");
 
-app.get("/api/notes", (req, res) => {
-  if (!fs.existsSync(NOTE_FILE)) return res.json({});
-  res.type("json").send(fs.readFileSync(NOTE_FILE, "utf8"));
-});
+app.get("/api/notes", (req, res) => res.json(readJSON(NOTE_FILE, {})));
 
 app.post("/api/notes", (req, res) => {
   const notes = {};
@@ -139,18 +391,14 @@ app.post("/api/notes", (req, res) => {
     const t = String(k).trim().toUpperCase();
     if (t && v != null && String(v).trim()) notes[t] = String(v);
   }
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(NOTE_FILE, JSON.stringify(notes, null, 2));
+  writeJSON(NOTE_FILE, notes);
   res.json({ ok: true, file: "data/note.json" });
 });
 
-// ---- Per-ticker tags stored in data/tag.json ({ TICKER: "tag1, tag2", … }) ----
+// ---- Per-ticker tags stored in data/tag.json ({ TICKER: "tag1, tag2", … }) — shared by all portfolios ----
 const TAG_FILE = path.join(DATA_DIR, "tag.json");
 
-app.get("/api/tags", (req, res) => {
-  if (!fs.existsSync(TAG_FILE)) return res.json({});
-  res.type("json").send(fs.readFileSync(TAG_FILE, "utf8"));
-});
+app.get("/api/tags", (req, res) => res.json(readJSON(TAG_FILE, {})));
 
 app.post("/api/tags", (req, res) => {
   const tags = {};
@@ -158,21 +406,8 @@ app.post("/api/tags", (req, res) => {
     const t = String(k).trim().toUpperCase();
     if (t && v != null && String(v).trim()) tags[t] = String(v);
   }
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(TAG_FILE, JSON.stringify(tags, null, 2));
+  writeJSON(TAG_FILE, tags);
   res.json({ ok: true, file: "data/tag.json" });
-});
-
-// ---- Persist parsed transactions as JSON in data/ ----
-app.get("/api/transactions", (req, res) => {
-  if (!fs.existsSync(TX_FILE)) return res.json(null);
-  res.type("json").send(fs.readFileSync(TX_FILE, "utf8"));
-});
-
-app.post("/api/transactions", (req, res) => {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(TX_FILE, JSON.stringify(req.body, null, 2));
-  res.json({ ok: true, file: "data/transactions.json" });
 });
 
 // ---- Front end: Vite dev middleware (npm run dev) or the built dist/ (npm start) ----

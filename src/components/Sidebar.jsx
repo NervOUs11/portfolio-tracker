@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { animate, stagger } from "animejs";
 import { Icon } from "./common.jsx";
 import { useAnime, REDUCED_MOTION } from "../hooks/anime.js";
+import { CASH_ID } from "../lib/wallet.js";
 
 export const TABS = [
   { id: "tab-activity", label: "Activity", icon: Icon.activity, group: "Overview" },
@@ -10,7 +11,10 @@ export const TABS = [
   { id: "tab-simulate", label: "Simulate", icon: Icon.simulate, group: "Tools" },
 ];
 
-export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefresh, onReset }) {
+export const ALL_ID = "__all__"; // "Main": every portfolio combined
+
+export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefresh, onReset,
+  portfolios, activeId, onSelect, onCreate, onRename, onDelete, cashMode = false }) {
   const navRef = useRef(null);
   const pillRef = useRef(null);
   const ref = useRef(null);
@@ -43,10 +47,39 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
         <div className="brand-icon"><Icon.logo /></div>
         <div className="brand-text">
           <div className="brand-name">Portfolio</div>
-          <div className="brand-sub">Stock Transaction Tracker</div>
+          <div className="brand-sub">Stocks · ETFs · Thai funds · Crypto</div>
         </div>
       </div>
-      <nav className="nav" ref={navRef}>
+      <div className="pf-section">
+        <div className="nav-label">Portfolios</div>
+        <div className={"pf-item pf-all" + (activeId === ALL_ID ? " active" : "")}>
+          <button className="pf-btn" onClick={() => onSelect(ALL_ID)} title="Every portfolio combined">
+            <span className="pf-dot" /><span className="pf-name">Main</span>
+            <span className="pf-ccy">ALL {portfolios.length}</span>
+          </button>
+        </div>
+        <div className={"pf-item pf-cash" + (activeId === CASH_ID ? " active" : "")}>
+          <button className="pf-btn" onClick={() => onSelect(CASH_ID)} title="Cash wallet: balances in any currency, shared out to portfolios">
+            <span className="pf-dot" /><span className="pf-name">Cash</span>
+            <span className="pf-ccy">WALLET</span>
+          </button>
+        </div>
+        {portfolios.map(p => {
+          const on = p.id === activeId;
+          return (
+            <div key={p.id} className={"pf-item" + (on ? " active" : "")}>
+              <button className="pf-btn" onClick={() => onSelect(p.id)} title={p.name}>
+                <span className="pf-dot" /><span className="pf-name">{p.name}</span>
+                <span className="pf-ccy">{p.baseCurrency}</span>
+              </button>
+              {on && <button className="pf-icon" title="Rename portfolio" onClick={onRename}><Icon.edit /></button>}
+              {on && portfolios.length > 1 && <button className="pf-icon pf-del" title="Delete portfolio" onClick={onDelete}><Icon.del /></button>}
+            </div>
+          );
+        })}
+        <button className="side-action pf-new" onClick={onCreate}><Icon.plus /><span>New portfolio</span></button>
+      </div>
+      <nav className="nav" ref={navRef} style={cashMode ? { display: "none" } : undefined}>
         {hasData && <div className="nav-pill" ref={pillRef} />}
         {TABS.map(t => {
           const label = t.group !== lastGroup ? <div className="nav-label" key={"g-" + t.group}>{t.group}</div> : null;
@@ -62,11 +95,11 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
       {hasData && (
         <div className="sidebar-foot">
           <button className="side-action" onClick={onRefresh}><Icon.refresh /><span>Refresh prices</span></button>
-          <button className="side-action" onClick={onReset}><Icon.upload /><span>Load another file</span></button>
+          {onReset && <button className="side-action" onClick={onReset}><Icon.upload /><span>Add a CSV to this portfolio</span></button>}
           <div id="priceStatus" className={live ? "pos" : ""}>
             {live
-              ? "Live prices from Yahoo Finance · updated " + quotesAt.toLocaleTimeString()
-              : "Using snapshot values from the CSV — run `npm run dev` for live Yahoo Finance prices"}
+              ? "Live prices (Yahoo Finance · Thai funds: Finnomena) · updated " + quotesAt.toLocaleTimeString()
+              : "No live prices yet — run `npm run dev` with internet access for live prices"}
           </div>
         </div>
       )}

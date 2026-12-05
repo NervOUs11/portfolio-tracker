@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useCountUp } from "../hooks/anime.js";
 
 // ---------- Icons (SF-symbol-like line icons) ----------
@@ -12,6 +13,7 @@ export const Icon = {
   holdings: () => <Svg><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M15 3.5A9 9 0 0 1 20.5 9H15z" /></Svg>,
   performance: () => <Svg><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></Svg>,
   simulate: () => <Svg><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></Svg>,
+  plus: () => <Svg><path d="M12 5v14M5 12h14" /></Svg>,
   refresh: () => <Svg><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></Svg>,
   upload: () => <Svg><path d="M12 15V3M7 8l5-5 5 5" /><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" /></Svg>,
   sortUp: () => <Svg className="ln-icon icon-sort" sw={2}><path d="M6 15l6-6 6 6" /></Svg>,
@@ -114,4 +116,33 @@ export function sortRows(rows, valueOf, dir) {
     if (typeof va === "string") return va.localeCompare(vb) * dir;
     return (va - vb) * dir;
   });
+}
+
+// ---------- Confirm dialog ----------
+/**
+ * Centered modal with a dimmed backdrop. Esc or a backdrop click cancels; Enter confirms.
+ * Render it only while open: {pending && <ConfirmDialog … />}
+ * Portaled to <body>: animated pages carry transforms, which would trap a position:fixed overlay.
+ */
+export function ConfirmDialog({ title, children, confirmLabel = "OK", cancelLabel = "Cancel", onConfirm, onCancel }) {
+  const okRef = useRef(null);
+  useEffect(() => {
+    okRef.current?.focus();
+    const onKey = e => { if (e.key === "Escape") onCancel(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  return createPortal(
+    <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onCancel(); }}>
+      <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="modalTitle">
+        <h3 id="modalTitle">{title}</h3>
+        <div className="modal-body">{children}</div>
+        <div className="modal-actions">
+          <button type="button" className="btn-secondary" onClick={onCancel}>{cancelLabel}</button>
+          <button type="button" className="btn-primary" ref={okRef} onClick={onConfirm}>{confirmLabel}</button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
 }

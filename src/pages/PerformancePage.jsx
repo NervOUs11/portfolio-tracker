@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { animate, stagger, svg } from "animejs";
-import { fmtUSD, fmtPct, plClass, fmtSigned, CHART_COLORS as C, loadPref, savePref } from "../lib/portfolio.js";
+import { fmtPct, plClass, fmtSigned, fmtMoney, CHART_COLORS as C, loadPref, savePref } from "../lib/portfolio.js";
+import { ccySym } from "../lib/assets.js";
 import { BENCHMARKS, filterChart } from "../lib/performance.js";
 import { useAnime } from "../hooks/anime.js";
 import { Card, Hint, showTip, hideTip } from "../components/common.jsx";
@@ -8,11 +9,14 @@ import { Card, Hint, showTip, hideTip } from "../components/common.jsx";
 const pctFmt = v => fmtPct(v);
 
 export default function PerformancePage({ active, perf }) {
+  if (perf?.status === "empty")
+    return <div className="empty">No transactions in this portfolio yet — add some on the Activity page.</div>;
   if (!perf || perf.status === "loading")
     return <div className="empty"><span className="spinner" /> Loading historical prices… (first run fetches a few years of data)</div>;
   if (perf.status === "error")
     return <div className="empty">Could not compute performance: {perf.error}.<br />
-      The server must be running (npm run dev) with internet access to Yahoo Finance.</div>;
+      The server must be running (npm run dev) with internet access to Yahoo Finance / Finnomena.
+      Check that every ticker is valid (crypto: BTC, ETH… · Thai funds: the fund code, e.g. K-USA-A(A) · Thai stocks: PTT.BK).</div>;
   return <PerformanceContent P={perf.data} active={active} />;
 }
 
@@ -21,6 +25,7 @@ function PctCell({ v }) {
 }
 
 function PerformanceContent({ P, active }) {
+  const money = v => fmtMoney(v, P.base);
   const years = Object.keys(P.yearTWR).sort();
   const divYears = Object.keys(P.divByYear).sort().reverse();
 
@@ -35,7 +40,8 @@ function PerformanceContent({ P, active }) {
     <div ref={ref}>
       <section>
         <h2>Portfolio value over time</h2>
-        <div className="panel"><ValueChart chart={P.chart} active={active} /></div>
+        <div className="panel"><ValueChart chart={P.chart} active={active} base={P.base} /></div>
+        {P.base === "THB" && <Hint>มูลค่าทั้งหมดแสดงเป็นบาท: สินทรัพย์ที่ซื้อขายเป็น USD (รวมถึง QQQ / VOO) แปลงเป็นบาทด้วยอัตราแลกเปลี่ยนของแต่ละวัน ผลตอบแทนจึงรวมผลของค่าเงินด้วย</Hint>}
       </section>
 
       <section>
@@ -106,9 +112,9 @@ function PerformanceContent({ P, active }) {
                 return (
                   <tr key={r.name}>
                     <td className="left"><b className="ticker">{r.name}</b></td>
-                    <td>${fmtUSD(P.netInvested)}</td>
-                    <td>${fmtUSD(r.value)}</td>
-                    <td className={plClass(profit)}>{fmtSigned(profit)}</td>
+                    <td>{money(P.netInvested)}</td>
+                    <td>{money(r.value)}</td>
+                    <td className={plClass(profit)}>{fmtSigned(profit, P.base)}</td>
                     <td className={plClass(profit)}>{fmtPct(P.netInvested ? profit / P.netInvested * 100 : null)}</td>
                     <td className={plClass(r.mwr)}>{r.mwr == null ? "–" : fmtPct(r.mwr * 100) + "/yr"}</td>
                   </tr>
@@ -129,15 +135,15 @@ function PerformanceContent({ P, active }) {
               const yTotal = entries.reduce((s, [, v]) => s + v, 0);
               return (
                 <details className="div-year" key={y} open={i === 0}>
-                  <summary>{y}{y === P.currentYear ? " (YTD)" : ""} · ${fmtUSD(yTotal)}</summary>
+                  <summary>{y}{y === P.currentYear ? " (YTD)" : ""} · {money(yTotal)}</summary>
                   <table>
                     <thead><tr><th className="left">Ticker</th><th>Dividends</th></tr></thead>
-                    <tbody>{entries.map(([sym, v]) => <tr key={sym}><td className="ticker left">{sym}</td><td>${fmtUSD(v)}</td></tr>)}</tbody>
+                    <tbody>{entries.map(([sym, v]) => <tr key={sym}><td className="ticker left">{sym}</td><td>{money(v)}</td></tr>)}</tbody>
                   </table>
                 </details>
               );
             })}
-            <div className="div-total">Total received: <b>${fmtUSD(P.divTotal)}</b></div>
+            <div className="div-total">Total received: <b>{money(P.divTotal)}</b></div>
           </> : <div className="empty">No dividends detected for your holding periods</div>}
         </div>
       </section>
@@ -155,7 +161,8 @@ const SERIES = [
 ];
 const LEGEND_ORDER = ["v", "inv", "qqq", "voo"];
 
-function ValueChart({ chart: full, active }) {
+function ValueChart({ chart: full, active, base }) {
+  const money = v => fmtMoney(v, base);
   const [range, setRangeState] = useState(() => loadPref("chartRange", "all"));
   const setRange = r => { setRangeState(r); savePref("chartRange", r); };
   const chart = useMemo(() => filterChart(full, String(range)), [full, range]);
@@ -202,7 +209,7 @@ function ValueChart({ chart: full, active }) {
     i = Math.max(0, Math.min(chart.length - 1, i));
     setHover(i);
     const p = chart[i];
-    showTip(e, `<b>${p.d}</b><br>My portfolio: $${fmtUSD(p.v)}<br>Net invested: $${fmtUSD(p.inv)}<br>QQQ: $${fmtUSD(p.qqq)} · VOO: $${fmtUSD(p.voo)}`);
+    showTip(e, `<b>${p.d}</b><br>My portfolio: ${money(p.v)}<br>Net invested: ${money(p.inv)}<br>QQQ: ${money(p.qqq)} · VOO: ${money(p.voo)}`);
   };
 
   const rangeBtns = [["all", "All"], ["ytd", "YTD"], ["6m", "6M"], ["3m", "3M"]];
@@ -233,7 +240,7 @@ function ValueChart({ chart: full, active }) {
               <g key={i}>
                 <line x1={padL} y1={g.y} x2={W - padR} y2={g.y} stroke={C.grid} />
                 <text className="chart-grid-label" x={padL - 8} y={g.y + 4} textAnchor="end" fontSize="12" fill={C.axis} fontFamily={font}>
-                  ${Math.round(g.v).toLocaleString()}
+                  {ccySym(base)}{Math.round(g.v).toLocaleString()}
                 </text>
               </g>
             ))}

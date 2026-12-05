@@ -1,13 +1,13 @@
 import { useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
-import { fmtUSD, fmtSh, loadPref, savePref } from "../lib/portfolio.js";
+import { fmtSh, fmtMoney, loadPref, savePref } from "../lib/portfolio.js";
+import { ccySym } from "../lib/assets.js";
 import { newBuyRow, newTgtRow, simulateBuys, solveTargets } from "../lib/sim.js";
 import { useAnime } from "../hooks/anime.js";
 import { Card, Hint } from "../components/common.jsx";
 
-const usd = v => "$" + fmtUSD(v);
-
-export default function SimulatePage({ active, holdings, cashUSD, quotes }) {
+export default function SimulatePage({ active, holdings, cashBase, base }) {
+  const usd = v => fmtMoney(v, base);
   const [mode, setModeState] = useState(() => (loadPref("simMode", "buy") === "target" ? "target" : "buy"));
   const setMode = m => { setModeState(m); savePref("simMode", m); };
   const [buyRows, setBuyRows] = useState(() => [newBuyRow()]);
@@ -17,16 +17,16 @@ export default function SimulatePage({ active, holdings, cashUSD, quotes }) {
   const setRows = mode === "buy" ? setBuyRows : setTgtRows;
 
   const result = useMemo(
-    () => (mode === "buy" ? simulateBuys(buyRows, holdings, cashUSD) : solveTargets(tgtRows, holdings, cashUSD)),
-    [mode, buyRows, tgtRows, holdings, cashUSD]);
+    () => (mode === "buy" ? simulateBuys(buyRows, holdings, cashBase) : solveTargets(tgtRows, holdings, cashBase)),
+    [mode, buyRows, tgtRows, holdings, cashBase]);
 
   const update = (id, field, value) => setRows(rs => rs.map(r => {
     if (r.id !== id) return r;
     const next = { ...r, [field]: value };
-    // Picking a known ticker auto-fills its live price (if price is empty)
+    // Picking a held ticker auto-fills its live price, converted to the portfolio currency (if price is empty)
     if (field === "ticker") {
-      const q = quotes[value.trim().toUpperCase()];
-      if (q && q.price != null && !r.price) next.price = q.price.toFixed(2);
+      const h = holdings.find(p => p.ticker === value.trim().toUpperCase());
+      if (h?.livePriceBase != null && !r.price) next.price = h.livePriceBase.toFixed(h.livePriceBase < 1 ? 6 : 2);
     }
     return next;
   }));
@@ -43,7 +43,7 @@ export default function SimulatePage({ active, holdings, cashUSD, quotes }) {
   return (
     <>
       <section>
-        <h2>Simulate a buy</h2>
+        <h2>Simulate a buy <span style={{ color: "var(--muted)", fontWeight: 500, fontSize: 13 }}>· amounts in {base}</span></h2>
         <div className="panel">
           <div className="sim-modes">
             <button className={"sim-mode-btn" + (mode === "buy" ? " active" : "")} onClick={() => setMode("buy")}>New buy or sell</button>
@@ -52,7 +52,7 @@ export default function SimulatePage({ active, holdings, cashUSD, quotes }) {
           <datalist id="simTickerList">{holdings.map(p => <option key={p.ticker} value={p.ticker} />)}</datalist>
           <div ref={rowsRef}>
             {rows.map(r => (
-              <SimRow key={r.id} row={r} mode={mode} removable={rows.length > 1}
+              <SimRow key={r.id} row={r} mode={mode} removable={rows.length > 1} sym={ccySym(base)}
                 onChange={(f, v) => update(r.id, f, v)} onRemove={() => removeRow(r.id)} />
             ))}
           </div>
@@ -66,13 +66,13 @@ export default function SimulatePage({ active, holdings, cashUSD, quotes }) {
 
       <section>
         <h2>Result</h2>
-        <SimResult mode={mode} result={result} active={active} />
+        <SimResult mode={mode} result={result} active={active} usd={usd} />
       </section>
     </>
   );
 }
 
-function SimRow({ row: r, mode, removable, onChange, onRemove }) {
+function SimRow({ row: r, mode, removable, onChange, onRemove, sym }) {
   const input = (f, props) => <input value={r[f]} onChange={e => onChange(f, e.target.value)} {...props} />;
   return (
     <div className="sim-row">
@@ -86,14 +86,14 @@ function SimRow({ row: r, mode, removable, onChange, onRemove }) {
       <label>Fee<span className="fee-field">
         {input("fee", { type: "number", step: "any", min: "0" })}
         <button type="button" className="fee-unit" title="Toggle % / $"
-          onClick={() => onChange("feeUnit", r.feeUnit === "$" ? "%" : "$")}>{r.feeUnit}</button>
+          onClick={() => onChange("feeUnit", r.feeUnit === "$" ? "%" : "$")}>{r.feeUnit === "$" ? sym : "%"}</button>
       </span></label>
       {removable && <button type="button" className="sim-row-del" title="Remove ticker" onClick={onRemove}>✕</button>}
     </div>
   );
 }
 
-function SimResult({ mode, result: R, active }) {
+function SimResult({ mode, result: R, active, usd }) {
   const ref = useRef(null);
   const shape = R.empty ? "empty:" + R.empty : mode + ":" + R.dilution.map(d => d.t).join(",");
   useAnime(ref, root => {
@@ -108,8 +108,8 @@ function SimResult({ mode, result: R, active }) {
   return (
     <div ref={ref}>
       {short && (mode === "buy"
-        ? <div className="sim-warn">⚠ Not enough cash — need ${fmtUSD(R.shortfall)} more (these buys cost ${fmtUSD(R.totPaid)}, you have ${fmtUSD(R.cash)} cash)</div>
-        : <div className="sim-warn">⚠ Not enough cash — need ${fmtUSD(R.shortfall)} more (net ${fmtUSD(R.netOut)} out after selling, you have ${fmtUSD(R.cash)} cash)</div>)}
+        ? <div className="sim-warn">⚠ Not enough cash — need {usd(R.shortfall)} more (these buys cost {usd(R.totPaid)}, you have {usd(R.cash)} cash)</div>
+        : <div className="sim-warn">⚠ Not enough cash — need {usd(R.shortfall)} more (net {usd(R.netOut)} out after selling, you have {usd(R.cash)} cash)</div>)}
 
       {mode === "buy" ? (
         <div className="cards">
