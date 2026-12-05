@@ -1,5 +1,6 @@
 // Thin wrappers over the local Express API. Every call fails soft (server not running → defaults).
 import { nextTxId } from "./parse.js";
+import { convertSplitPairs } from "./splits.js";
 
 const getJSON = async (url, fallback) => {
   try {
@@ -37,18 +38,40 @@ export async function fetchHistory(symbol, fromISO) {
   return res.json(); // { series: [{date, close}], dividends: [{date, amount}] }
 }
 
-export async function loadSavedTransactions() {
-  const data = await getJSON("/api/transactions", null);
-  if (!data || !Array.isArray(data.transactions) || !data.transactions.length) return null;
-  return {
-    fileName: data.fileName || "saved portfolio",
-    txs: data.transactions.map(t => ({ id: t.id || nextTxId(), ...t, date: new Date(t.date) })),
-  };
+// THB=X daily history (THB per USD) for converting past trades; [] when unavailable
+export async function fetchFxHistory(fromISO) {
+  try { return (await fetchHistory("THB=X", fromISO)).series || []; }
+  catch { return []; }
 }
 
-export async function saveTransactions(txs, fileName) {
+const sendJSON = async (method, url, body) => {
+  const res = await fetch(url, {
+    method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "HTTP " + res.status);
+  return res.json();
+};
+
+// ---------- Portfolios ----------
+export const loadPortfolios = async () => (await getJSON("/api/portfolios", null))?.portfolios ?? null;
+export const createPortfolio = (name, baseCurrency) => postJSON("/api/portfolios", { name, baseCurrency });
+export const updatePortfolio = (id, patch) => sendJSON("PATCH", `/api/portfolios/${id}`, patch);
+export const deletePortfolio = id => sendJSON("DELETE", `/api/portfolios/${id}`);
+
+const pf = id => `/api/portfolios/${encodeURIComponent(id)}`;
+
+export async function loadSavedTransactions(pid) {
+  const data = await getJSON(pf(pid) + "/transactions", null);
+  if (!data || !Array.isArray(data.transactions) || !data.transactions.length) return null;
+  // Saved data from before ratio splits may still hold Sell + Split pairs: convert them in memory
+  // (the file is rewritten in the new form on the next save)
+  const { txs } = convertSplitPairs(data.transactions.map(t => ({ id: t.id || nextTxId(), ...t, date: new Date(t.date) })));
+  return { fileName: data.fileName || "saved portfolio", txs };
+}
+
+export async function saveTransactions(pid, txs, fileName) {
   try {
-    await postJSON("/api/transactions", {
+    await postJSON(pf(pid) + "/transactions", {
       fileName,
       savedAt: new Date().toISOString(),
       // curValue/pl are point-in-time snapshot values — recomputed live, not persisted
@@ -57,9 +80,17 @@ export async function saveTransactions(txs, fileName) {
   } catch { /* server not running — skip */ }
 }
 
-export const loadCash = () => getJSON("/api/cash", { USD: 0, THB: 0 });
-export const saveCash = c => postJSON("/api/cash", c);
+// Cash wallet: { balances: { THB, USD, EUR… }, shares: { <portfolio id>: % } }
+export const loadWallet = () => getJSON("/api/wallet", { balances: {}, shares: {} });
+export const saveWallet = w => postJSON("/api/wallet", w);
 export const loadNotes = () => getJSON("/api/notes", {});
 export const saveNotes = n => postJSON("/api/notes", n);
 export const loadTags = () => getJSON("/api/tags", {});
 export const saveTags = t => postJSON("/api/tags", t).catch(() => {});
+
+// Ticker suggestions for the transaction form: [{ symbol, name, exchange }]
+export async function searchSymbols(q, type, signal) {
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}`, { signal });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return (await res.json()).results || [];
+}

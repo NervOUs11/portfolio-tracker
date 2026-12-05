@@ -1,5 +1,10 @@
 // ---------- Performance (yearly TWR, MWR/XIRR, benchmark what-if) ----------
 import { fetchHistory } from "./api.js";
+import { txSymbol, makeConverter } from "./assets.js";
+import { totalPaid } from "./portfolio.js";
+import { isRatioSplit, splitFactor } from "./splits.js";
+
+const FX = "THB=X"; // THB per USD
 
 export const BENCHMARKS = ["QQQ", "VOO"];
 
@@ -19,27 +24,34 @@ export function xirr(flows) {
   return (lo + hi) / 2;
 }
 
-export async function computePerformance(txs) {
-  const tickers = [...new Set(txs.map(t => t.ticker))];
-  const symbols = [...new Set([...tickers, ...BENCHMARKS])];
+// Everything is valued in the portfolio's base currency: trades at their trade-date rate (or the
+// rate stored on the transaction), daily holding values and benchmarks at that day's THB=X close.
+export async function computePerformance(txs, base = "USD") {
+  const tickerOf = {};
+  for (const t of txs) tickerOf[txSymbol(t)] = t.ticker;
+  const tickers = Object.keys(tickerOf); // quote symbols held at some point
+  const symbols = [...new Set([...tickers, ...BENCHMARKS, FX])];
   const fromISO = new Date(txs[0].date.getTime() - 7 * 86400000).toISOString().slice(0, 10);
 
   // Fetch daily history for every symbol (portfolio + benchmarks)
   const results = await Promise.allSettled(symbols.map(s => fetchHistory(s, fromISO)));
   const failed = symbols.filter((s, i) => results[i].status === "rejected");
-  if (failed.length) throw new Error("no price history for: " + failed.join(", "));
-  const priceMap = {}, divMap = {};
+  if (failed.length) throw new Error("no price history for: " + failed.map(s => tickerOf[s] || s).join(", "));
+  const priceMap = {}, divMap = {}, ccyOf = {};
   symbols.forEach((s, i) => {
     priceMap[s] = new Map(results[i].value.series.map(x => [x.date, x.close]));
     divMap[s] = results[i].value.dividends || [];
+    ccyOf[s] = results[i].value.currency === "THB" ? "THB" : "USD";
   });
 
   // Live quotes for today's values (fall back to last close)
   let quotes = {};
   try {
-    const r = await fetch("/api/quotes?symbols=" + symbols.join(","));
+    const r = await fetch("/api/quotes?symbols=" + encodeURIComponent(symbols.join(",")));
     if (r.ok) quotes = (await r.json()).quotes || {};
   } catch { /* use last closes */ }
+  const fxSeries = results[symbols.indexOf(FX)].value.series;
+  const cv = makeConverter(base, fxSeries, quotes[FX]?.price);
 
   // Trading-day timeline (VOO trades every US market day); carry prices forward over gaps
   const days = [...priceMap.VOO.keys()].sort();
@@ -48,34 +60,46 @@ export async function computePerformance(txs) {
     let last = null;
     aligned[s] = days.map(d => (priceMap[s].has(d) ? (last = priceMap[s].get(d)) : last));
   }
-  const lastPrice = s => quotes[s]?.price ?? aligned[s][days.length - 1];
+  // Quote currency → base currency factor for symbol s on day i (null i = today's live rate)
+  const factor = (s, i) => {
+    if (ccyOf[s] === base) return 1;
+    const r = i == null ? cv.live : (aligned[FX][i] || cv.live);
+    return ccyOf[s] === "USD" ? r : 1 / r;
+  };
+  const lastPrice = s => (quotes[s]?.price ?? aligned[s][days.length - 1]) * factor(s, null);
   const rollIdx = d => { // first trading day >= d (clamped to last)
     let lo = 0, hi = days.length - 1, ans = days.length - 1;
     while (lo <= hi) { const m = (lo + hi) >> 1; if (days[m] >= d) { ans = m; hi = m - 1; } else lo = m + 1; }
     return ans;
   };
 
+  // Yahoo's price history is split-adjusted backwards (pre-split closes divided by the ratio), so
+  // units are counted on today's basis: a trade's units × every later split of that symbol.
+  const ratioSplits = txs.filter(isRatioSplit);
+  const laterSplitFactor = t => ratioSplits
+    .filter(s => s.date > t.date && txSymbol(s) === txSymbol(t))
+    .reduce((f, s) => f * splitFactor(s), 1);
+
   // External flows & share changes per trading day (weekend trades roll to next session)
-  // A Sell sharing a day+ticker with a Split is a split artifact (excluded from net invested)
-  const niSplitDays = new Set(txs.filter(t => t.action === "Split").map(t => t.ticker + "|" + t.date.toISOString().slice(0, 10)));
   const flowByIdx = new Map(), deltaByIdx = new Map(), totalPaidByIdx = new Map();
   for (const t of txs) {
     const idx = rollIdx(t.date.toISOString().slice(0, 10));
+    if (isRatioSplit(t)) continue; // no money moves, and units are already on today's basis
     const isSell = t.action === "Sell";
     // money out of pocket for buys; sale proceeds for sells (price × shares ≈ actual proceeds)
-    const flow = isSell
+    const flow = cv.tx(t, isSell
       ? -((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0))
-      : (t.amount ?? t.cost ?? 0);
+      : totalPaid(t));
     flowByIdx.set(idx, (flowByIdx.get(idx) || 0) + flow);
-    // "Net invested" chart line = buy Total paid − sell proceeds (Split rows excluded,
-    // and a Sell on the same day as a same-ticker Split is skipped as a split artifact)
-    const ni = isSell
-      ? (niSplitDays.has(t.ticker + "|" + t.date.toISOString().slice(0, 10)) ? 0
-        : -((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0)))
-      : t.action === "Split" ? 0 : (t.amount ?? 0);
+    // "Net invested" chart line = buy Total paid − sell proceeds (Split rows excluded)
+    const ni = cv.tx(t, isSell
+      ? -((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0))
+      : t.action === "Split" ? 0 : totalPaid(t));
     totalPaidByIdx.set(idx, (totalPaidByIdx.get(idx) || 0) + ni);
     const dm = deltaByIdx.get(idx) || new Map();
-    dm.set(t.ticker, (dm.get(t.ticker) || 0) + (isSell ? -(t.shares || 0) : (t.shares || 0)));
+    const sym = txSymbol(t);
+    const units = (t.shares || 0) * laterSplitFactor(t);
+    dm.set(sym, (dm.get(sym) || 0) + (isSell ? -units : units));
     deltaByIdx.set(idx, dm);
   }
   const firstFlowIdx = Math.min(...flowByIdx.keys());
@@ -103,7 +127,7 @@ export async function computePerformance(txs) {
     if (dm) for (const [sym, ds] of dm) sharesNow.set(sym, (sharesNow.get(sym) || 0) + ds);
     if (F) {
       cumFlow += F;
-      for (const b of BENCHMARKS) { const p = aligned[b][i]; if (p) benchShares[b] += F / p; }
+      for (const b of BENCHMARKS) { const p = aligned[b][i]; if (p) benchShares[b] += F / (p * factor(b, i)); }
       xirrFlows.push({ date: new Date(days[i]), amount: -F });
     }
     cumTotalPaid += totalPaidByIdx.get(i) || 0;
@@ -111,15 +135,15 @@ export async function computePerformance(txs) {
     if (divs) for (const dv of divs) {
       const sh = sharesNow.get(dv.sym) || 0;
       if (sh > 1e-9) {
-        const amt = sh * dv.amount;
-        divBySym[dv.sym] = (divBySym[dv.sym] || 0) + amt;
+        const amt = sh * dv.amount * factor(dv.sym, i), name = tickerOf[dv.sym];
+        divBySym[name] = (divBySym[name] || 0) + amt;
         divByYear[year] = divByYear[year] || {};
-        divByYear[year][dv.sym] = (divByYear[year][dv.sym] || 0) + amt;
+        divByYear[year][name] = (divByYear[year][name] || 0) + amt;
       }
     }
     let V = 0;
     for (const [sym, sh] of sharesNow) {
-      if (sh > 1e-9) { const p = aligned[sym][i]; if (p) V += sh * p; }
+      if (sh > 1e-9) { const p = aligned[sym][i]; if (p) V += sh * p * factor(sym, i); }
     }
     const base = prevV + F;
     if (base > 1e-9 && (prevV > 1e-9 || F > 0)) {
@@ -134,13 +158,13 @@ export async function computePerformance(txs) {
     if (i > firstFlowIdx) {
       for (const b of BENCHMARKS) {
         const p0 = aligned[b][i - 1], p1 = aligned[b][i];
-        if (p0 && p1) etfYearTWR[b][year] = (etfYearTWR[b][year] || 1) * (p1 / p0);
+        if (p0 && p1) etfYearTWR[b][year] = (etfYearTWR[b][year] || 1) * ((p1 * factor(b, i)) / (p0 * factor(b, i - 1)));
       }
     }
     if (i >= firstFlowIdx) chart.push({
       d: days[i], v: V, inv: cumTotalPaid,
-      qqq: benchShares.QQQ * (aligned.QQQ[i] || 0),
-      voo: benchShares.VOO * (aligned.VOO[i] || 0),
+      qqq: benchShares.QQQ * (aligned.QQQ[i] || 0) * factor("QQQ", i),
+      voo: benchShares.VOO * (aligned.VOO[i] || 0) * factor("VOO", i),
     });
     prevV = V;
   }
@@ -175,7 +199,7 @@ export async function computePerformance(txs) {
     twrAnnual: yearsSpan > 0 ? Math.pow(twr, 1 / yearsSpan) - 1 : null,
     mine, bench, netInvested, yearsSpan,
     since: days[firstFlowIdx], currentYear: String(today.getUTCFullYear()),
-    chart, maxDD, vol, best, worst, divBySym, divByYear, divTotal,
+    chart, maxDD, vol, best, worst, divBySym, divByYear, divTotal, base,
   };
 }
 

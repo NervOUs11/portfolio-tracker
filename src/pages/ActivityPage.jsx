@@ -1,22 +1,28 @@
 import { useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
-import { fmtUSD, fmtSh, fmtDate, loadPref, savePref, loadColOrder } from "../lib/portfolio.js";
+import { fmtSh, fmtDate, fmtMoney, totalPaid, investedOf, loadPref, savePref, loadColOrder } from "../lib/portfolio.js";
+import { ASSET_TYPES, CURRENCIES, assetLabel, assetColor, txCcy, txSymbol, ccySym } from "../lib/assets.js";
 import { parseDate, nextTxId } from "../lib/parse.js";
 import { useAnime } from "../hooks/anime.js";
-import { Icon, showTip, hideTip, useColumnDrag, sortRows } from "../components/common.jsx";
+import { Icon, showTip, hideTip, useColumnDrag, sortRows, ConfirmDialog } from "../components/common.jsx";
+import TickerSearch from "../components/TickerSearch.jsx";
+import { isRatioSplit, splitFactor, fmtRatio } from "../lib/splits.js";
 
-export default function ActivityPage({ active, txs, onChange }) {
+// portfolios: set on Main (every portfolio combined) — rows carry their portfolio as pid
+export default function ActivityPage({ active, txs, onChange, cv, holdings, portfolios = null }) {
+  // Asset type per symbol for older transactions saved without one (inferred from the live quote)
+  const inferred = useMemo(() => Object.fromEntries(holdings.map(p => [p.symbol, p.assetType])), [holdings]);
   return (
     <>
       <section>
         <div className="panel">
-          <h2>Investment activity (buys, USD)</h2>
-          <Heatmap txs={txs} active={active} />
+          <h2>Investment activity (buys, {cv.base})</h2>
+          <Heatmap txs={txs} active={active} cv={cv} />
         </div>
       </section>
       <section>
         <h2>Transactions</h2>
-        <Transactions txs={txs} onChange={onChange} active={active} />
+        <Transactions txs={txs} onChange={onChange} active={active} cv={cv} inferred={inferred} portfolios={portfolios} />
       </section>
     </>
   );
@@ -26,7 +32,8 @@ export default function ActivityPage({ active, txs, onChange }) {
 // A cell per day, color intensity = USD bought that day (sells excluded). One year at a time.
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
-function Heatmap({ txs, active }) {
+function Heatmap({ txs, active, cv }) {
+  const money = v => fmtMoney(v, cv.base);
   const [year, setYearState] = useState(() => +loadPref("heatmapYear", 0));
   const setYear = y => { setYearState(y); savePref("heatmapYear", String(y)); };
 
@@ -35,11 +42,11 @@ function Heatmap({ txs, active }) {
     for (const t of txs) {
       if (t.action !== "Buy") continue; // only real purchases — no sells, no split re-adds
       const k = t.date.toISOString().slice(0, 10);
-      byDay[k] = (byDay[k] || 0) + (t.cost ?? t.amount ?? 0);
+      byDay[k] = (byDay[k] || 0) + cv.tx(t, investedOf(t));
     }
     const keys = Object.keys(byDay).sort();
     return { byDay, keys, max: keys.length ? Math.max(...Object.values(byDay)) : 0 };
-  }, [txs]);
+  }, [txs, cv]);
 
   const years = [];
   if (keys.length) for (let y = +keys[0].slice(0, 4); y <= +keys[keys.length - 1].slice(0, 4); y++) years.push(y);
@@ -84,7 +91,7 @@ function Heatmap({ txs, active }) {
         ))}
       </div>
       <div className="heatmap-year">
-        <div className="hm-head"><b>{y}</b><span>${fmtUSD(grid.total)} invested</span></div>
+        <div className="hm-head"><b>{y}</b><span>{money(grid.total)} invested</span></div>
         <div className="hm-months" style={{ gridTemplateColumns: `repeat(${grid.weeks},15px)` }}>
           {MONTHS.map((m, i) => <span key={m} style={{ gridColumnStart: grid.monthStartWeek[i] + 1 }}>{m}</span>)}
         </div>
@@ -94,35 +101,58 @@ function Heatmap({ txs, active }) {
             {grid.cells.map(c => c.blank
               ? <span key={c.key} className="hm-cell hm-blank" />
               : <span key={c.key} className={"hm-cell" + (c.v ? " hm-l" + c.lvl : "")}
-                  onMouseMove={e => showTip(e, (c.v ? "$" + fmtUSD(c.v) + " invested" : "No purchases") + " · " + c.key)} />)}
+                  onMouseMove={e => showTip(e, (c.v ? money(c.v) + " invested" : "No purchases") + " · " + c.key)} />)}
           </div>
         </div>
       </div>
       <div className="hm-legend">Less
         <span className="hm-cell" /><span className="hm-cell hm-l1" /><span className="hm-cell hm-l2" />
         <span className="hm-cell hm-l3" /><span className="hm-cell hm-l4" /> More
-        · brightest = ${fmtUSD(max)} in one day</div>
+        · brightest = {money(max)} in one day</div>
     </div>
   );
 }
 
 // ---------- Transactions table: filter, sort, reorder columns, add / edit / delete ----------
+// Money cells are in the transaction's own currency (what was actually paid)
+const m = (t, v) => fmtMoney(v, txCcy(t));
 const TX_COLS = {
   date:   { label: "Date", left: true, cell: t => <td>{fmtDate(t.date)}</td> },
-  ticker: { label: "Ticker", left: true, cell: t => <td className="ticker left">{t.ticker}</td> },
+  ticker: { label: "Ticker", left: true, cell: (t, x) => <td className="ticker left">{t.ticker}
+    {x.pfName && <span className="pf-tag" title="Portfolio">{x.pfName(t)}</span>}</td> },
+  type:   { label: "Type", left: true, sortVal: (t, x) => x.typeOf(t), cell: (t, x) => <td className="left"><AssetBadge type={x.typeOf(t)} /></td> },
   action: { label: "Action", left: true, cell: t => <td className="left"><span className={"tag " + t.action}>{t.action}</span></td> },
-  price:  { label: "Price", cell: t => <td>{t.price != null ? "$" + fmtUSD(t.price) : "–"}</td> },
-  shares: { label: "Shares", cell: t => <td>{fmtSh(t.shares)}</td> },
-  amount: { label: "Total paid", cell: t => <td>{t.amount != null ? "$" + fmtUSD(t.amount) : "–"}</td> },
-  fee:    { label: "Fee", cell: t => <td>{t.fee != null ? "$" + fmtUSD(t.fee) : "–"}</td> },
-  cost:   { label: "Invested", cell: t => <td>{t.cost != null ? "$" + fmtUSD(t.cost) : "–"}</td> },
+  price:  { label: "Price", cell: t => <td>{isRatioSplit(t) ? "–" : m(t, t.price)}</td> },
+  shares: { label: "Units", sortVal: t => (isRatioSplit(t) ? null : t.shares),
+    cell: t => <td>{isRatioSplit(t) ? <span className="split-ratio">{fmtRatio(t)} split</span> : fmtSh(t.shares)}</td> },
+  amount: { label: "Total paid", sortVal: t => (isRatioSplit(t) ? null : t.action === "Sell" ? t.amount : totalPaid(t)),
+    cell: t => isRatioSplit(t) ? <td>–</td>
+      : <td>{m(t, t.action === "Sell" ? t.amount : totalPaid(t))}<span className="ccy-badge">{txCcy(t)}</span></td> },
+  fee:    { label: "Fee", cell: t => <td>{m(t, t.fee)}</td> },
+  cost:   { label: "Invested", sortVal: t => (isRatioSplit(t) ? null : t.action === "Sell" ? t.cost : investedOf(t)),
+    cell: t => <td>{isRatioSplit(t) ? "–" : m(t, t.action === "Sell" ? t.cost : investedOf(t))}</td> },
   note:   { label: "Note", left: true, cell: t => <td className="note left">{t.note || ""}</td> },
 };
-const TX_DEFAULT_ORDER = ["date", "ticker", "action", "price", "shares", "amount", "fee", "cost", "note"];
-const EMPTY_FORM = { date: "", ticker: "", action: "Buy", price: "", shares: "", amount: "", fee: "0", note: "" };
+const TX_DEFAULT_ORDER = ["date", "ticker", "type", "action", "price", "shares", "amount", "fee", "cost", "note"];
+const EMPTY_FORM = { pid: "", date: "", ticker: "", assetType: "stock", currency: "USD", fx: "", action: "Buy", price: "", shares: "", amount: "", fee: "0", splitTo: "", splitFrom: "1", note: "" };
 
-function Transactions({ txs, onChange, active }) {
-  const [filter, setFilter] = useState({ ticker: "", action: "", text: "" });
+const PRICE_SOURCE = {
+  stock: "as a stock on Yahoo Finance",
+  etf: "as an ETF on Yahoo Finance",
+  fund: "as a Thai fund (daily NAV from Finnomena)",
+  crypto: "as a coin on Yahoo Finance (e.g. BTC → BTC-USD)",
+};
+
+export function AssetBadge({ type }) {
+  const c = assetColor(type);
+  return <span className="asset-badge" style={{ color: c, background: c + "29" }}>{assetLabel(type)}</span>;
+}
+
+function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
+  const typeOf = t => t.assetType || inferred[txSymbol(t)] || "stock";
+  const pfNames = useMemo(() => Object.fromEntries((portfolios || []).map(p => [p.id, p.name])), [portfolios]);
+  const pfName = portfolios ? t => pfNames[t.pid] || "?" : null;
+  const [filter, setFilter] = useState({ ticker: "", action: "", type: "", text: "", pid: "" });
   const [sort, setSort] = useState({ k: "date", dir: -1 });
   const [order, setOrderState] = useState(() => loadColOrder("txColOrder", TX_DEFAULT_ORDER));
   const setOrder = o => { setOrderState(o); savePref("txColOrder", o); };
@@ -140,9 +170,11 @@ function Transactions({ txs, onChange, active }) {
     const fx = filter.text.toLowerCase();
     const r = txs.filter(t =>
       (!filter.ticker || t.ticker === filter.ticker) && (!filter.action || t.action === filter.action) &&
+      (!filter.type || typeOf(t) === filter.type) && (!filter.pid || t.pid === filter.pid) &&
       (!fx || t.ticker.toLowerCase().includes(fx) || (t.note || "").toLowerCase().includes(fx)));
-    return sortRows(r, t => t[sort.k], sort.dir);
-  }, [txs, filter, sort]);
+    const col = TX_COLS[sort.k];
+    return sortRows(r, t => (col?.sortVal ? col.sortVal(t, { typeOf }) : t[sort.k]), sort.dir);
+  }, [txs, filter, sort, inferred]);
 
   // Rows cascade in whenever the visible set changes (first 40 only — the rest are below the fold)
   const tableRef = useRef(null);
@@ -153,8 +185,49 @@ function Transactions({ txs, onChange, active }) {
 
   // Form helpers. Invested is derived: total paid − fee (fee defaults to 0)
   const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
-  const costVal = form.amount.trim() === "" ? "" : (parseFloat(form.amount) - (parseFloat(form.fee) || 0)).toFixed(2);
-  const resetForm = () => { setEditingId(null); setForm(EMPTY_FORM); };
+
+  // Units of the form's ticker held on its trade date (today if no date), not counting the row being
+  // edited: buys and split re-adds add, sells subtract. Drives "Sell all" and the holding hint.
+  const formTicker = form.ticker.trim().toUpperCase();
+  const held = useMemo(() => {
+    if (!formTicker) return null;
+    const until = parseDate(form.date) || new Date();
+    let units = 0, any = false;
+    for (const t of txs) {
+      if (t.id === editingId || t.ticker !== formTicker || t.date > until) continue;
+      if (portfolios && t.pid !== form.pid) continue; // Main: units held in the chosen portfolio
+      any = true;
+      if (isRatioSplit(t)) units *= splitFactor(t);
+      else units += (t.action === "Sell" ? -1 : 1) * (t.shares || 0);
+    }
+    return any ? Math.max(0, +units.toFixed(8)) : null; // 8 dp: drops float residue, keeps fund units exact
+  }, [txs, formTicker, form.date, editingId, form.pid, portfolios]);
+  const sellAll = () => setForm(f => ({ ...f, shares: String(held) }));
+  const oversell = form.action === "Sell" && held != null && +form.shares > held + 1e-9;
+  // Thai fund: total paid is NAV × units (the front-end fee is already inside the NAV)
+  const isFund = form.assetType === "fund";
+  const isSplit = form.action === "Split";
+  const fundTotal = form.price.trim() !== "" && form.shares.trim() !== ""
+    ? (parseFloat(form.price) * parseFloat(form.shares)).toFixed(2) : "";
+  const amountVal = isFund ? fundTotal : form.amount;
+  const costVal = amountVal.trim() === "" ? "" : (parseFloat(amountVal) - (parseFloat(form.fee) || 0)).toFixed(2);
+  const resetForm = () => {
+    setEditingId(null);
+    setForm(f => ({ ...EMPTY_FORM, currency: cv.base, pid: portfolios ? (f.pid || portfolios[0]?.id || "") : "" }));
+  };
+  // A Thai fund is bought in baht — switch the currency along with the type
+  const setType = e => {
+    const assetType = e.target.value;
+    setForm(f => ({ ...f, assetType, currency: assetType === "fund" ? "THB" : f.currency }));
+  };
+  // Tickers already in this portfolio with the chosen asset type — offered first in the search dropdown
+  const knownTickers = useMemo(() => {
+    const seen = new Map();
+    for (const t of txs) if (typeOf(t) === form.assetType && !seen.has(t.ticker)) seen.set(t.ticker, { ticker: t.ticker });
+    return [...seen.values()];
+  }, [txs, form.assetType, inferred]);
+  const autoFx = cv.rateOn(form.date || new Date().toISOString().slice(0, 10));
+  const sym = ccySym(form.currency);
 
   const openForm = () => {
     resetForm();
@@ -170,23 +243,60 @@ function Transactions({ txs, onChange, active }) {
     const num = v => (String(v).trim() === "" ? null : Number(v));
     const v = {
       date: parseDate(form.date), ticker: form.ticker.trim().toUpperCase(), action: form.action,
-      price: num(form.price), shares: num(form.shares), amount: num(form.amount),
-      fee: num(form.fee), cost: num(costVal), note: form.note.trim(),
+      assetType: form.assetType, currency: form.currency, fx: num(form.fx),
+      price: num(form.price), shares: num(form.shares), amount: num(amountVal),
+      fee: num(form.fee), cost: num(costVal), note: form.note.trim(), splitTo: null, splitFrom: null,
     };
     if (!v.date || !v.ticker || !v.action) { alert("Date, ticker, and action are required."); return; }
+    if (portfolios) {
+      if (!form.pid) { alert("Choose the portfolio this transaction belongs to."); return; }
+      v.pid = form.pid; // Main: the row is saved in (or moved to) that portfolio
+    }
+    if (isSplit) {
+      // A split only carries its ratio: units × splitTo/splitFrom, no money, cost basis unchanged
+      const to = num(form.splitTo), from = num(form.splitFrom);
+      if (!(to > 0) || !(from > 0)) { alert("Enter the split ratio, e.g. 4 : 1."); return; }
+      Object.assign(v, { splitTo: to, splitFrom: from, price: null, shares: null, amount: null, fee: null, cost: null, fx: null });
+    }
+    if (editingId) {
+      // A ticker has one asset type: changing it on one row changes every row of that ticker
+      // (otherwise the rows would split into two holdings priced from different sources) — ask first.
+      const orig = txs.find(t => t.id === editingId);
+      const oldType = orig && typeOf(orig);
+      if (orig && v.assetType !== oldType) {
+        const others = txs.filter(t => t.id !== orig.id && t.ticker === orig.ticker && typeOf(t) === oldType);
+        if (others.length) { setTypeChange({ v, orig, oldType, count: others.length + 1 }); return; }
+      }
+    }
+    save(v);
+  };
+
+  // Write the form values; with typeChange, also give the other rows of the ticker the new type
+  const save = (v, typeChange = null) => {
     const next = editingId
-      ? txs.map(t => (t.id === editingId ? { ...t, ...v, curValue: null, pl: null } : t))
-      : [...txs, { id: nextTxId(), ...v }];
+      ? txs.map(t => {
+          if (t.id === editingId) return { ...t, ...v, curValue: null, pl: null };
+          if (typeChange && t.ticker === typeChange.orig.ticker && typeOf(t) === typeChange.oldType)
+            return { ...t, assetType: v.assetType };
+          return t;
+        })
+      : [...txs, (() => {
+          const id = nextTxId();
+          return portfolios ? { id: v.pid + "/" + id, srcId: id, ...v } : { id, ...v };
+        })()];
     resetForm();
     onChange(next);
   };
+  const [typeChange, setTypeChange] = useState(null); // { v, orig, oldType, count } awaiting confirmation
 
   const edit = t => {
     setEditingId(t.id);
     const str = v => (v == null ? "" : String(v)); // form fields are always strings
     setForm({
-      date: t.date ? fmtDate(t.date) : "", ticker: t.ticker || "", action: t.action || "Buy",
+      pid: t.pid || "", date: t.date ? fmtDate(t.date) : "", ticker: t.ticker || "", action: t.action || "Buy",
+      assetType: typeOf(t), currency: txCcy(t), fx: str(t.fx),
       price: str(t.price), shares: str(t.shares), amount: str(t.amount), fee: str(t.fee ?? 0), note: t.note || "",
+      splitTo: str(t.splitTo), splitFrom: str(t.splitFrom ?? 1),
     });
     setShowForm(true);
     setTimeout(() => formRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }), 0);
@@ -205,6 +315,18 @@ function Transactions({ txs, onChange, active }) {
 
   return (
     <div className="panel">
+      {typeChange && (
+        <ConfirmDialog title={`Change ${typeChange.orig.ticker} to ${assetLabel(typeChange.v.assetType)}?`}
+          confirmLabel={`Change all ${typeChange.count}`}
+          onCancel={() => setTypeChange(null)}
+          onConfirm={() => { const tc = typeChange; setTypeChange(null); save(tc.v, tc); }}>
+          <p>A ticker has one asset type. Changing <b>{typeChange.orig.ticker}</b> from <b>{assetLabel(typeChange.oldType)}</b> to{" "}
+            <b>{assetLabel(typeChange.v.assetType)}</b> changes it on <b>all {typeChange.count} transactions</b> of {typeChange.orig.ticker},
+            not just this one.</p>
+          <p>Its price will then be looked up {PRICE_SOURCE[typeChange.v.assetType]}.
+            Your other edits apply to this transaction only.</p>
+        </ConfirmDialog>
+      )}
       <button id="txAddToggle" style={{ marginBottom: 12 }} onClick={openForm}>＋ Add transaction</button>
       {showForm && (
         <form ref={formRef} className="tx-form" style={{ display: "flex" }} onSubmit={submit}>
@@ -212,14 +334,57 @@ function Transactions({ txs, onChange, active }) {
             {editingId ? `Editing ${form.ticker} · ${form.date}` : "New transaction"}
           </div>
           <div className="tx-form-fields">
+            {portfolios && (
+              <label>Portfolio<select value={form.pid} onChange={set("pid")}>
+                {portfolios.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select></label>
+            )}
             <label>Date<input type="date" value={form.date} onChange={set("date")} autoFocus /></label>
-            <label>Ticker<input type="text" placeholder="VOO" value={form.ticker} onChange={set("ticker")} /></label>
+            <label>Asset type<select value={form.assetType} onChange={setType}>
+              {ASSET_TYPES.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+            </select></label>
+            <label>{form.assetType === "fund" ? "Fund code" : "Ticker"}
+              <TickerSearch value={form.ticker} type={form.assetType} known={knownTickers}
+                placeholder={"Search " + (ASSET_TYPES.find(a => a.id === form.assetType)?.placeholder || "")}
+                onChange={v => setForm(f => ({ ...f, ticker: v }))} /></label>
             <label>Action<select value={form.action} onChange={set("action")}><option>Buy</option><option>Sell</option><option>Split</option></select></label>
-            <label>Price<input type="number" step="any" min="0" placeholder="0.00" value={form.price} onChange={set("price")} /></label>
-            <label>Shares<input type="number" step="any" min="0" placeholder="0.000" value={form.shares} onChange={set("shares")} /></label>
-            <label>Total paid<input type="number" step="any" min="0" placeholder="0.00" value={form.amount} onChange={set("amount")} /></label>
-            <label>Fee<input type="number" step="any" min="0" value={form.fee} onChange={set("fee")} /></label>
+            {isSplit ? (
+              <div className="units-field">
+                <label>Split ratio (new : old)
+                  <span className="ratio-inputs">
+                    <input type="number" step="any" min="0" placeholder="4" value={form.splitTo} onChange={set("splitTo")} />
+                    <b>:</b>
+                    <input type="number" step="any" min="0" placeholder="1" value={form.splitFrom} onChange={set("splitFrom")} />
+                  </span></label>
+                {held != null && +form.splitTo > 0 && +form.splitFrom > 0 && (
+                  <div className="units-hint">You hold {fmtSh(held)} → {fmtSh(held * form.splitTo / form.splitFrom)} after the split · cost basis unchanged</div>
+                )}
+              </div>
+            ) : <>
+            <label>Paid in<select value={form.currency} onChange={set("currency")}>
+              {CURRENCIES.map(c => <option key={c} value={c}>{ccySym(c)} {c}</option>)}
+            </select></label>
+            <label>Price ({sym}){form.assetType === "fund" ? " / NAV" : ""}<input type="number" step="any" min="0" placeholder="0.00" value={form.price} onChange={set("price")} /></label>
+            <div className="units-field">
+              <label>{form.assetType === "stock" || form.assetType === "etf" ? "Shares" : "Units"}
+                <input type="number" step="any" min="0" placeholder="0.000" value={form.shares} onChange={set("shares")}
+                  className={oversell ? "input-warn" : ""} /></label>
+              {form.action === "Sell" && held != null && (
+                <div className="units-hint">
+                  <span className={oversell ? "ir-warn" : ""}>{oversell ? "More than you hold: " : "You hold "}{fmtSh(held)}</span>
+                  {held > 0 && +form.shares !== held &&
+                    <button type="button" className="sell-all" onClick={sellAll} title={`Fill in all ${held} units`}>Sell all</button>}
+                </div>
+              )}
+            </div>
+            {isFund
+              ? <label>Total paid ({sym}) = NAV × units<input type="number" placeholder="auto" readOnly value={fundTotal} /></label>
+              : <label>Total paid ({sym})<input type="number" step="any" min="0" placeholder="0.00" value={form.amount} onChange={set("amount")} /></label>}
+            <label>Fee ({sym})<input type="number" step="any" min="0" value={form.fee} onChange={set("fee")} /></label>
             <label>Invested (= total paid − fee)<input type="number" placeholder="auto" readOnly value={costVal} /></label>
+            <label title="Exchange rate used to convert this trade into the other currency. Leave empty to use that day's market rate.">
+              FX rate (THB per USD)<input type="number" step="any" min="0" placeholder={"auto " + autoFx.toFixed(2)} value={form.fx} onChange={set("fx")} /></label>
+            </>}
             <label>Note<input type="text" placeholder="optional" value={form.note} onChange={set("note")} /></label>
           </div>
           <div className="tx-form-actions">
@@ -229,9 +394,19 @@ function Transactions({ txs, onChange, active }) {
         </form>
       )}
       <div className="filters">
+        {portfolios && (
+          <select value={filter.pid} onChange={e => setFilter(f => ({ ...f, pid: e.target.value }))}>
+            <option value="">All portfolios</option>
+            {portfolios.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        )}
         <select value={filter.ticker} onChange={e => setFilter(f => ({ ...f, ticker: e.target.value }))}>
           <option value="">All tickers</option>
           {tickers.map(t => <option key={t}>{t}</option>)}
+        </select>
+        <select value={filter.type} onChange={e => setFilter(f => ({ ...f, type: e.target.value }))}>
+          <option value="">All asset types</option>
+          {ASSET_TYPES.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
         </select>
         <select value={filter.action} onChange={e => setFilter(f => ({ ...f, action: e.target.value }))}>
           <option value="">All actions</option>
@@ -257,7 +432,7 @@ function Transactions({ txs, onChange, active }) {
           <tbody>
             {rows.length ? rows.map(t => (
               <tr key={t.id}>
-                {order.map(k => <TxCell key={k} col={k} t={t} />)}
+                {order.map(k => <TxCell key={k} col={k} t={t} x={{ typeOf, pfName }} />)}
                 <td className="tx-actions">
                   <button className="tx-edit" title="Edit" onClick={() => edit(t)}><Icon.edit /></button>
                   <button className="tx-del" title="Delete" onClick={() => del(t)}><Icon.del /></button>
@@ -271,4 +446,4 @@ function Transactions({ txs, onChange, active }) {
   );
 }
 
-const TxCell = ({ col, t }) => TX_COLS[col].cell(t);
+const TxCell = ({ col, t, x }) => TX_COLS[col].cell(t, x);

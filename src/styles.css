@@ -456,3 +456,165 @@ tbody tr:hover { background: rgba(255,255,255,.035); }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .donut-svg { overflow: visible; }
+
+/* ============ Portfolios (sidebar) + currency switch ============ */
+.pf-section { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--hairline); }
+.pf-item { display: flex; align-items: center; gap: 2px; border-radius: var(--radius-sm); }
+.pf-item:hover { background: rgba(255,255,255,.06); }
+.pf-item.active { background: rgba(255,255,255,.1); }
+.pf-btn {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px;
+  background: transparent; border: none; padding: 7px 10px; font-size: 13.5px; font-weight: 500;
+  color: var(--text); cursor: pointer; text-align: left;
+}
+.pf-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+.pf-item.active .pf-dot { background: var(--green); box-shadow: 0 0 6px rgba(48,209,88,.6); }
+.pf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-ccy { font-size: 10.5px; font-weight: 600; color: var(--faint); letter-spacing: .03em; }
+.pf-cash { margin-bottom: 6px; position: relative; }
+.pf-cash .pf-name { font-weight: 600; }
+.pf-cash .pf-dot { border-radius: 2px; transform: rotate(45deg); }
+.pf-item.pf-cash.active .pf-dot { background: var(--yellow, #FFD60A); box-shadow: 0 0 6px rgba(255,214,10,.6); }
+.pf-cash::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -4px; height: 1px; background: rgba(255,255,255,.08); }
+.pf-all .pf-name { font-weight: 600; }
+.pf-all .pf-dot { border-radius: 2px; }
+.pf-tag { margin-left: 6px; font-size: 10.5px; font-weight: 600; color: var(--muted); background: rgba(255,255,255,.08);
+  padding: 1px 6px; border-radius: 5px; white-space: nowrap; vertical-align: 1px; }
+.pf-icon {
+  flex: none; background: transparent; border: none; color: var(--muted); cursor: pointer;
+  padding: 5px; border-radius: 6px; display: grid; place-items: center;
+}
+.pf-icon .ln-icon { width: 14px; height: 14px; }
+.pf-icon:hover { color: var(--text); background: rgba(255,255,255,.08); }
+.pf-icon.pf-del:hover { color: var(--red); }
+.pf-new { margin-top: 2px; }
+
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.page-kicker { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .02em; margin-bottom: 2px; }
+.ccy-switch { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.ccy-switch .sim-modes { margin-bottom: 0; }
+.head-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.fx-rate { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fx-rate b { color: var(--text); font-weight: 600; }
+.fx-at { color: var(--faint); }
+.fx-failed .fx-at { color: var(--orange, #FF9F0A); }
+.fx-refresh { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  border: none; border-radius: 6px; background: rgba(255,255,255,.06); color: var(--muted); cursor: pointer; }
+.fx-refresh:hover:not(:disabled) { background: rgba(255,255,255,.12); color: var(--text); }
+.fx-refresh svg { width: 13px; height: 13px; }
+.fx-refresh.spinning svg { animation: fx-spin .8s linear infinite; }
+@keyframes fx-spin { to { transform: rotate(360deg); } }
+@media (max-width: 700px) { .head-right { align-items: flex-start; } }
+
+.ir-merge { margin-top: 12px; padding: 10px 14px; border-radius: var(--radius-sm); background: rgba(10,132,255,.12); font-size: 13px; }
+.btn-primary:disabled { opacity: .45; cursor: default; }
+.dz-merge { color: var(--text); margin-bottom: 8px; max-width: 560px; margin-left: auto; margin-right: auto; }
+.dz-alt { text-align: center; margin-top: 14px; font-size: 13px; color: var(--muted); }
+.dz-alt button { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; font-size: 13px; }
+.dz-alt button:hover { text-decoration: underline; }
+
+/* Asset type + currency badges */
+.asset-badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+.ccy-badge { font-size: 10.5px; font-weight: 600; color: var(--faint); margin-left: 4px; }
+
+/* ============ Ticker search dropdown (transaction form) ============ */
+.ts-wrap { position: relative; }
+.tx-form .ts-wrap input { width: 170px; }
+.ts-spin { position: absolute; right: 9px; top: 50%; margin-top: -6px; width: 12px; height: 12px; }
+.ts-menu {
+  position: absolute; z-index: 50; top: calc(100% + 4px); left: 0; width: 380px; max-height: 300px; overflow-y: auto;
+  background: #2C2C2E; border: 1px solid var(--border); border-radius: 10px; padding: 4px;
+  box-shadow: 0 12px 32px rgba(0,0,0,.5);
+}
+.ts-item {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 10px;
+  padding: 7px 9px; border-radius: 7px; cursor: pointer; font-size: 13px; color: var(--text);
+}
+.ts-item.hi { background: var(--accent); }
+.ts-sym { font-weight: 600; white-space: nowrap; }
+.ts-name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ts-exch { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.ts-item.hi .ts-name, .ts-item.hi .ts-exch { color: rgba(255,255,255,.8); }
+.ts-empty { padding: 9px; font-size: 12.5px; color: var(--muted); }
+
+/* ============ Import review: asset type per ticker ============ */
+.import-review h2 { margin-bottom: 8px; }
+.import-review td { vertical-align: middle; }
+.ir-type { padding: 5px 8px; border-radius: 7px; background: var(--fill); border: none; font-size: 12.5px; }
+.ir-market { margin-bottom: 0; }
+.ir-market .sim-mode-btn { padding: 3px 10px; font-size: 12px; }
+.ir-market .sim-mode-btn:disabled { opacity: .35; cursor: not-allowed; }
+.ir-saved { font-weight: 600; margin-right: 4px; }
+.ir-muted { color: var(--faint); font-size: 12.5px; }
+.ir-warn { color: var(--amber); }
+.btn-primary, .btn-secondary {
+  border: none; border-radius: 980px; padding: 8px 18px; font-size: 13px; font-weight: 500;
+  cursor: pointer; transition: background .15s, transform .1s;
+}
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-secondary { background: var(--fill); color: var(--text); }
+.btn-secondary:hover { background: var(--fill-hover); }
+.btn-primary:active, .btn-secondary:active { transform: scale(.97); }
+
+/* ============ Modal dialog ============ */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 20px;
+  background: rgba(0,0,0,.55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  animation: modalFade .18s ease-out;
+}
+.modal {
+  width: min(440px, 100%); background: #2C2C2E; border: 1px solid var(--border); border-radius: 16px;
+  padding: 20px 20px 16px; box-shadow: 0 24px 60px rgba(0,0,0,.6);
+  animation: modalPop .22s cubic-bezier(.2,.9,.3,1.2);
+}
+.modal h3 { font-size: 16px; font-weight: 600; margin-bottom: 10px; letter-spacing: -0.01em; }
+.modal-body { font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+.modal-body b { color: var(--text); font-weight: 600; }
+.modal-body p + p { margin-top: 8px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+@keyframes modalFade { from { opacity: 0; } }
+@keyframes modalPop { from { opacity: 0; transform: scale(.94); } }
+@media (prefers-reduced-motion: reduce) { .modal-backdrop, .modal { animation: none; } }
+.ir-market { flex-wrap: nowrap; white-space: nowrap; }
+.import-review th, .import-review td { padding-left: 8px; padding-right: 8px; white-space: nowrap; }
+.import-review .ir-saved + .asset-badge { font-size: 10.5px; }
+
+/* ============ Sell all (transaction form) ============ */
+.units-field { display: flex; flex-direction: column; gap: 4px; }
+.units-hint { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.sell-all {
+  background: rgba(255,69,58,.16); color: var(--red); border: none; border-radius: 6px;
+  padding: 2px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.sell-all:hover { background: rgba(255,69,58,.26); }
+.tx-form input.input-warn { box-shadow: 0 0 0 1px var(--amber); }
+
+/* ============ Stock split rows ============ */
+.ratio-inputs { display: flex; align-items: center; gap: 6px; }
+.tx-form .ratio-inputs input { width: 62px; }
+.ratio-inputs b { color: var(--muted); font-weight: 600; }
+.split-ratio { color: var(--amber); font-weight: 600; }
+.ir-splits { background: var(--panel-2); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; color: var(--muted); }
+.ir-splits b { color: var(--text); }
+.ir-splits ul { margin: 6px 0 0 18px; }
+.ir-splits li { margin: 2px 0; }
+
+/* Cash wallet page */
+.cash-table { width: 100%; }
+.cash-table td, .cash-table th { vertical-align: middle; }
+.cash-amount { display: inline-flex; align-items: center; gap: 4px; }
+.cash-amount input { width: 140px; text-align: right; }
+.cash-table tfoot td { border-top: 1px solid rgba(255,255,255,.1); padding-top: 10px; }
+.cash-add { min-width: 200px; }
+.cash-unalloc td { color: var(--muted); border-top: 1px solid rgba(255,255,255,.08); }
+.cash-holds { font-size: 12px; }
+.cash-actions { margin-top: 4px; align-items: center; }
+.cash-link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font-size: inherit; }
+.cash-link:hover { text-decoration: underline; }
+.cash-chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.cash-chip { padding: 10px 14px; border-radius: var(--radius-sm); background: rgba(255,255,255,.05); min-width: 120px; }
+.cash-chip-ccy { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+.cash-chip-amt { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.cash-chip-val { font-size: 12px; color: var(--faint); margin-top: 2px; }
+.cash-chip-total { background: rgba(255,214,10,.1); }

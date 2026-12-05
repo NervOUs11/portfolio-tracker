@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
 import {
-  fmtUSD, fmtSh, fmtPct, plClass, holdingValue, COLORS, CASH_COLOR, UNTAGGED_COLOR,
+  fmtUSD, fmtSh, fmtPct, fmtMoney, fmtSigned, plClass, holdingValue, COLORS, CASH_COLOR, UNTAGGED_COLOR,
   parseTags, allTags, setTagsFor, loadPref, savePref, loadColOrder,
 } from "../lib/portfolio.js";
 import * as api from "../lib/api.js";
 import { useAnime } from "../hooks/anime.js";
 import { Icon, Hint, SaveButton, useColumnDrag, sortRows } from "../components/common.jsx";
 import Donut, { PieFilter } from "../components/Donut.jsx";
+import { AssetBadge } from "./ActivityPage.jsx";
+import { ASSET_TYPES, assetLabel, assetColor } from "../lib/assets.js";
+import { fmtCash, oneValue } from "../lib/wallet.js";
 
 // Persisted "unchecked" set for a pie filter
 function useUncheckedSet(key) {
@@ -21,15 +24,18 @@ function useUncheckedSet(key) {
   return [set, toggle];
 }
 
-export default function HoldingsPage({ active, holdings, cash, setCash, usdthb, cashUSD, notes, setNotes, tags, onTagsChange }) {
+export default function HoldingsPage({ active, holdings, cashBalances, cashShare, rates, onOpenCash, cv, cashBase, notes, setNotes, tags, onTagsChange }) {
+  const money = v => fmtMoney(v, cv.base);
   return (
     <>
       <section>
         <h2>Holdings</h2>
         <div className="panel table-wrap">
-          <HoldingsTable holdings={holdings} tags={tags} onTagsChange={onTagsChange} active={active} />
+          <HoldingsTable holdings={holdings} tags={tags} onTagsChange={onTagsChange} active={active} base={cv.base} />
           <Hint style={{ fontSize: 12, marginTop: 10 }}>
-            * Current value / P&amp;L use live Yahoo Finance prices when available; otherwise snapshot values from the CSV.
+            * Price is in the asset's own currency; every other amount is in {cv.base} — past trades converted at
+            their trade-date rate, current value at today's rate (1 USD = {cv.live.toFixed(2)} THB).
+            Live prices: Yahoo Finance (stocks, ETFs, crypto) and Finnomena (Thai fund NAV).
             Drag column headers to reorder — your layout is remembered.
           </Hint>
         </div>
@@ -37,17 +43,24 @@ export default function HoldingsPage({ active, holdings, cash, setCash, usdthb, 
 
       <section>
         <h2>Cash</h2>
-        <CashPanel cash={cash} setCash={setCash} usdthb={usdthb} />
+        <CashPanel balances={cashBalances} share={cashShare} rates={rates} cv={cv} cashBase={cashBase} onOpenCash={onOpenCash} />
       </section>
 
       <section>
-        <TickerPies holdings={holdings} cashUSD={cashUSD} active={active} />
+        <TickerPies holdings={holdings} cashBase={cashBase} active={active} money={money} />
+      </section>
+
+      <section>
+        <h2>Allocation by asset type</h2>
+        <div className="panel">
+          <TypePie holdings={holdings} cashBase={cashBase} active={active} money={money} />
+        </div>
       </section>
 
       <section>
         <h2>Allocation by tag</h2>
         <div className="panel">
-          <TagPie holdings={holdings} tags={tags} cashUSD={cashUSD} active={active} />
+          <TagPie holdings={holdings} tags={tags} cashBase={cashBase} active={active} money={money} />
           <Hint>
             Only the tags you select are charted, normalized to 100% among themselves. A stock with several selected tags splits its value equally across them; stocks with no selected tag are excluded. Cash appears as its own slice.
           </Hint>
@@ -65,29 +78,31 @@ export default function HoldingsPage({ active, holdings, cash, setCash, usdthb, 
 // ---------- Holdings table (sortable, reorderable columns, inline tags) ----------
 const HOLDING_COLS = {
   ticker:   { label: "Ticker", left: true, sort: p => p.ticker },
+  type:     { label: "Type", left: true, sort: p => assetLabel(p.assetType) },
   price:    { label: "Price", sort: p => p.livePrice ?? null },
-  shares:   { label: "Shares", sort: p => p.shares },
+  shares:   { label: "Units", sort: p => p.shares },
   curValue: { label: "Current value*", sort: p => p.hasCur ? p.curValue : null },
-  avgCost:  { label: "Avg invested/share", sort: p => p.shares ? p.cost / p.shares : null },
+  avgCost:  { label: "Avg invested/unit", sort: p => p.shares ? p.cost / p.shares : null },
   cost:     { label: "Invested", sort: p => p.cost },
   pl:       { label: "Unrealized P/L", sort: p => p.hasCur ? p.curValue - p.cost : null },
   plPct:    { label: "P/L %", sort: p => (p.hasCur && p.cost) ? (p.curValue - p.cost) / p.cost * 100 : null },
   tags:     { label: "Tags", left: true },
 };
-const DEFAULT_COL_ORDER = ["ticker", "price", "shares", "curValue", "avgCost", "cost", "pl", "plPct", "tags"];
+const DEFAULT_COL_ORDER = ["ticker", "type", "price", "shares", "curValue", "avgCost", "cost", "pl", "plPct", "tags"];
 
-function HoldingCell({ k, p, tags, onTagsChange }) {
+function HoldingCell({ k, p, tags, onTagsChange, base }) {
   const pl = p.hasCur ? p.curValue - p.cost : null;
   switch (k) {
     case "ticker": return <td className="ticker left">{p.ticker}</td>;
+    case "type": return <td className="left"><AssetBadge type={p.assetType} /></td>;
     case "price": return <td>{p.live
-      ? <>${fmtUSD(p.livePrice)} <span className={plClass(p.liveChangePct)} style={{ fontSize: 11 }}>{fmtPct(p.liveChangePct)}</span></>
+      ? <>{fmtMoney(p.livePrice, p.quoteCcy)} <span className={plClass(p.liveChangePct)} style={{ fontSize: 11 }}>{fmtPct(p.liveChangePct)}</span></>
       : "–"}</td>;
     case "shares": return <td>{fmtSh(p.shares)}</td>;
-    case "curValue": return <td>{p.hasCur ? "$" + fmtUSD(p.curValue) : "–"}</td>;
-    case "avgCost": return <td>${fmtUSD(p.shares ? p.cost / p.shares : null)}</td>;
-    case "cost": return <td>${fmtUSD(p.cost)}</td>;
-    case "pl": return <td className={plClass(pl)}>{pl == null ? "–" : (pl >= 0 ? "+$" : "-$") + fmtUSD(Math.abs(pl))}</td>;
+    case "curValue": return <td>{p.hasCur ? fmtMoney(p.curValue, base) : "–"}</td>;
+    case "avgCost": return <td>{fmtMoney(p.shares ? p.cost / p.shares : null, base)}</td>;
+    case "cost": return <td>{fmtMoney(p.cost, base)}</td>;
+    case "pl": return <td className={plClass(pl)}>{pl == null ? "–" : fmtSigned(pl, base)}</td>;
     case "plPct": {
       const pct = pl != null && p.cost ? pl / p.cost * 100 : null;
       return <td className={plClass(pct)}>{fmtPct(pct)}</td>;
@@ -128,7 +143,7 @@ function TagsCell({ ticker, tags, onTagsChange }) {
   );
 }
 
-function HoldingsTable({ holdings, tags, onTagsChange, active }) {
+function HoldingsTable({ holdings, tags, onTagsChange, active, base }) {
   const [order, setOrderState] = useState(() => loadColOrder("holdingsColOrder", DEFAULT_COL_ORDER));
   const setOrder = o => { setOrderState(o); savePref("holdingsColOrder", o); };
   const { thProps, over, isDragging } = useColumnDrag(order, setOrder);
@@ -141,7 +156,7 @@ function HoldingsTable({ holdings, tags, onTagsChange, active }) {
   }, [holdings, sort, tags]);
 
   const ref = useRef(null);
-  const sig = rows.map(r => r.ticker).join(",");
+  const sig = rows.map(r => r.symbol).join(",");
   useAnime(ref, () => {
     animate("tbody tr", { opacity: { from: 0, to: 1 }, x: { from: -10, to: 0 }, duration: 420, ease: "outQuart", delay: stagger(35) });
   }, [sig], active);
@@ -166,8 +181,8 @@ function HoldingsTable({ holdings, tags, onTagsChange, active }) {
       </thead>
       <tbody>
         {rows.length ? rows.map(p => (
-          <tr key={p.ticker}>
-            {order.map(k => <HoldingCell key={k} k={k} p={p} tags={tags} onTagsChange={onTagsChange} />)}
+          <tr key={p.symbol}>
+            {order.map(k => <HoldingCell key={k} k={k} p={p} tags={tags} onTagsChange={onTagsChange} base={base} />)}
           </tr>
         )) : <tr><td colSpan={order.length} className="empty">No open positions</td></tr>}
       </tbody>
@@ -175,31 +190,42 @@ function HoldingsTable({ holdings, tags, onTagsChange, active }) {
   );
 }
 
-// ---------- Cash (USD + THB) ----------
-function CashPanel({ cash, setCash, usdthb }) {
-  const usd = +cash.USD || 0, thb = +cash.THB || 0;
-  const thbInUsd = usdthb ? thb / usdthb : null;
-  let text = `Total cash ≈ $${fmtUSD(usd + (thbInUsd || 0))}`;
-  if (usdthb) text += ` · ฿${fmtUSD(thb)} ≈ $${fmtUSD(thbInUsd)} at 1 USD = ${usdthb.toFixed(2)} THB`;
-  else if (thb) text += " · THB not converted (exchange rate unavailable)";
+// ---------- Cash: this portfolio's share of the cash wallet (Main: the whole wallet) ----------
+function CashPanel({ balances, share, rates, cv, cashBase, onOpenCash }) {
+  const rows = Object.entries(balances || {}).filter(([, v]) => Math.abs(v) > 0.005);
   return (
     <div className="panel">
-      <div className="cash-grid">
-        <label>USD <input type="number" step="0.01" min="0" value={cash.USD} onChange={e => setCash(c => ({ ...c, USD: e.target.value }))} /></label>
-        <label>THB <input type="number" step="0.01" min="0" value={cash.THB} onChange={e => setCash(c => ({ ...c, THB: e.target.value }))} /></label>
-        <SaveButton id="cashSave" label="Save" onSave={() => api.saveCash({ USD: usd, THB: thb })} />
-      </div>
-      <Hint style={{ marginTop: 10 }}>{text}</Hint>
+      {rows.length ? (
+        <div className="cash-chips">
+          {rows.map(([c, v]) => (
+            <div key={c} className="cash-chip">
+              <div className="cash-chip-ccy">{c}</div>
+              <div className="cash-chip-amt">{fmtCash(v, c)}</div>
+              {c !== cv.base && rates[c] != null && <div className="cash-chip-val">≈ {fmtMoney(oneValue(c, v, rates, cv), cv.base)}</div>}
+            </div>
+          ))}
+          <div className="cash-chip cash-chip-total">
+            <div className="cash-chip-ccy">Total</div>
+            <div className="cash-chip-amt">{fmtMoney(cashBase, cv.base)}</div>
+          </div>
+        </div>
+      ) : <div className="ir-muted">No cash {share === null ? "in the wallet" : "given to this portfolio"}.</div>}
+      <Hint style={{ marginTop: 10 }}>
+        {share === null
+          ? <>The whole cash wallet, unallocated cash included. </>
+          : <>This portfolio gets <b>{(+share || 0).toFixed(2)}%</b> of the cash wallet — that share of every currency. </>}
+        <button type="button" className="cash-link" onClick={onOpenCash}>Edit balances and shares in Cash →</button>
+      </Hint>
     </div>
   );
 }
 
 // ---------- Allocation by ticker (invested vs current) ----------
-function TickerPies({ holdings, cashUSD, active }) {
+function TickerPies({ holdings, cashBase, active, money }) {
   const [unchecked, toggle] = useUncheckedSet("pieUnchecked");
   // Cash joins the pies as a pseudo-holding (same value on both charts)
-  const items = cashUSD > 0.005
-    ? [...holdings, { ticker: "CASH", cost: cashUSD, curValue: cashUSD, hasCur: true }]
+  const items = cashBase > 0.005
+    ? [...holdings, { ticker: "CASH", cost: cashBase, curValue: cashBase, hasCur: true }]
     : holdings;
   // Stable color per ticker (full-list order), so filtering doesn't recolor slices
   const colorOf = t => t === "CASH" ? CASH_COLOR
@@ -211,12 +237,12 @@ function TickerPies({ holdings, cashUSD, active }) {
       <div className="grid-2">
         <div className="panel">
           <h2>Allocation by invested</h2>
-          <Donut id="donutCost" active={active} colorOf={colorOf}
+          <Donut id="donutCost" active={active} colorOf={colorOf} format={money}
             items={shown.map(p => ({ name: p.ticker, value: p.cost }))} />
         </div>
         <div className="panel">
           <h2>Allocation by current price</h2>
-          <Donut id="donutCur" active={active} colorOf={colorOf}
+          <Donut id="donutCur" active={active} colorOf={colorOf} format={money}
             items={shown.map(p => ({ name: p.ticker, value: holdingValue(p) }))} />
         </div>
       </div>
@@ -225,10 +251,10 @@ function TickerPies({ holdings, cashUSD, active }) {
 }
 
 // ---------- Allocation by tag ----------
-function TagPie({ holdings, tags, cashUSD, active }) {
+function TagPie({ holdings, tags, cashBase, active, money }) {
   const [unchecked, toggle] = useUncheckedSet("tagUnchecked");
   const known = allTags(tags);
-  const list = cashUSD > 0.005 ? [...known, "Cash"] : known; // cash joins as its own tag/slice
+  const list = cashBase > 0.005 ? [...known, "Cash"] : known; // cash joins as its own tag/slice
   const colorOf = tag => tag === "Untagged" ? UNTAGGED_COLOR
     : tag === "Cash" ? CASH_COLOR
     : COLORS[Math.max(0, known.indexOf(tag)) % COLORS.length];
@@ -246,14 +272,28 @@ function TagPie({ holdings, tags, cashUSD, active }) {
     const mine = parseTags(tags[p.ticker]).filter(t => selected.has(t));
     if (mine.length) { const share = v / mine.length; mine.forEach(t => (tagVal[t] = (tagVal[t] || 0) + share)); }
   }
-  if (cashUSD > 0.005 && selected.has("Cash")) tagVal.Cash = (tagVal.Cash || 0) + cashUSD;
+  if (cashBase > 0.005 && selected.has("Cash")) tagVal.Cash = (tagVal.Cash || 0) + cashBase;
   return (
     <>
       <PieFilter items={list} colorOf={colorOf} unchecked={unchecked} onToggle={toggle} />
-      <Donut id="donutTag" active={active} colorOf={colorOf}
+      <Donut id="donutTag" active={active} colorOf={colorOf} format={money}
         items={Object.entries(tagVal).map(([name, value]) => ({ name, value }))} />
     </>
   );
+}
+
+// ---------- Allocation by asset type (stock / ETF / Thai fund / crypto + cash) ----------
+function TypePie({ holdings, cashBase, active, money }) {
+  const val = {};
+  for (const p of holdings) {
+    const name = assetLabel(p.assetType);
+    val[name] = (val[name] || 0) + holdingValue(p);
+  }
+  if (cashBase > 0.005) val.Cash = cashBase;
+  const colorOf = name => name === "Cash" ? CASH_COLOR
+    : assetColor(ASSET_TYPES.find(a => a.label === name)?.id);
+  return <Donut id="donutType" active={active} colorOf={colorOf} format={money}
+    items={Object.entries(val).map(([name, value]) => ({ name, value }))} />;
 }
 
 // ---------- Notes per ticker ----------

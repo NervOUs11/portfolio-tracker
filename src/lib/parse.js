@@ -1,3 +1,5 @@
+import { normAssetType } from "./assets.js";
+
 // ---------- CSV parsing (handles quoted fields with commas) ----------
 export function parseCSV(text) {
   const rows = []; let row = [], field = "", inQuotes = false;
@@ -55,13 +57,17 @@ export function parseNum(s) {
 // Maps flexible header names → canonical keys. Works for the Thai sheet and generic CSVs.
 const HEADER_MAP = [
   { key: "date",    match: h => /วันที่|^date/i.test(h) },
-  { key: "ticker",  match: h => /ชื่อหุ้น|ticker|symbol|stock/i.test(h) },
+  { key: "ticker",  match: h => /ชื่อหุ้น|ชื่อ|ticker|symbol|stock/i.test(h) },
+  { key: "assetType", match: h => /^asset|asset.?type|ประเภทสินทรัพย์|สินทรัพย์/i.test(h) },
+  { key: "currency",  match: h => /^currency$|^ccy$|สกุลเงิน/i.test(h) },
+  { key: "fx",        match: h => /^fx|exchange rate|อัตราแลกเปลี่ยน/i.test(h) },
   { key: "action",  match: h => /action|side|type|ประเภท/i.test(h) },
-  { key: "price",   match: h => /ราคาตอนที่|^price|ราคาซื้อ/i.test(h) },
-  { key: "shares",  match: h => /จำนวนหุ้น|shares|quantity|qty|units/i.test(h) },
+  { key: "price",   match: h => /ราคาตอนที่|^price|ราคาซื้อ|NAVตอนที่/i.test(h) },
+  { key: "shares",  match: h => /จำนวนหุ้น|shares|quantity|qty|units|จำนวนหน่วย/i.test(h) },
   { key: "amount",  match: h => /ราคาที่จ่าย|^amount|total paid/i.test(h) },
   { key: "fee",     match: h => /ค่าธรรมเนียม|fee|commission/i.test(h) },
-  { key: "cost",    match: h => /^ต้นทุน \(|^ต้นทุน$|^cost|^invested/i.test(h) },
+  // ต้นทุน (บาท) / ต้นทุน (USD) / ต้นทุน — any spacing, incl. no space or a non-breaking space from Sheets
+  { key: "cost",    match: h => /^ต้นทุน\s*\(\s*(บาท|THB|USD)\s*\)|^ต้นทุน\s*\(|^ต้นทุน$|^cost|^invested/i.test(h) },
   { key: "curValue",match: h => /มูลค่าปัจจุบัน|current value|market value/i.test(h) },
   { key: "pl",      match: h => /กำไร\/ขาดทุน \(USD|^p[\/&]?l$|profit/i.test(h) },
   { key: "note",    match: h => /note|หมายเหตุ|memo/i.test(h) },
@@ -94,8 +100,15 @@ export function detectColumns(rows) {
 let TX_SEQ = 0;
 export const nextTxId = () => "t" + Date.now().toString(36) + "_" + (TX_SEQ++);
 
+// Money columns are in the row's Currency column if present; otherwise THB / USD when any money
+// header says so — price, total paid, invested or fee, e.g. "ต้นทุน (บาท)" or "ราคาที่จ่าย (USD)" —
+// else USD with ccyDefaulted set (corrected to THB if the ticker turns out to be on SET).
+// Asset type comes from an "Asset type" column, else null (stock vs ETF inferred from the live quote).
 export function buildTransactions(rows, det) {
   const { headerRow, cols } = det;
+  const hdr = k => (cols[k] !== undefined ? rows[headerRow][cols[k]] || "" : "");
+  const moneyHdrs = ["price", "amount", "cost", "fee"].map(hdr).join(" ");
+  const hdrCcy = /THB|บาท/i.test(moneyHdrs) ? "THB" : /USD|\$/i.test(moneyHdrs) ? "USD" : null;
   const txs = [];
   for (let r = headerRow + 1; r < rows.length; r++) {
     const row = rows[r];
@@ -105,9 +118,15 @@ export function buildTransactions(rows, det) {
     const actionRaw = get("action");
     if (!date || !ticker || !actionRaw) continue;
     const action = actionRaw.charAt(0).toUpperCase() + actionRaw.slice(1).toLowerCase();
+    const ccyRaw = get("currency").toUpperCase();
+    const rowCcy = /THB|บาท/.test(ccyRaw) ? "THB" : /USD|\$/.test(ccyRaw) ? "USD" : hdrCcy;
     txs.push({
       id: nextTxId(),
       date, ticker, action,
+      assetType: normAssetType(get("assetType")),
+      currency: rowCcy || "USD",
+      ccyDefaulted: !rowCcy, // nothing in the CSV said which currency — may be corrected for SET stocks
+      fx: parseNum(get("fx")),
       price: parseNum(get("price")),
       shares: parseNum(get("shares")),
       amount: parseNum(get("amount")),

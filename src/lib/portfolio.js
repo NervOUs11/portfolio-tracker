@@ -1,3 +1,6 @@
+import { ccySym, txCcy, txSymbol, inferAssetType } from "./assets.js";
+import { isRatioSplit, splitFactor } from "./splits.js";
+
 // ---------- Formatting ----------
 export const fmtUSD = n => n == null ? "–" : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // Display shares with exactly 3 decimals; the underlying value keeps full precision for math
@@ -5,7 +8,9 @@ export const fmtSh  = n => n == null ? "–" : n.toLocaleString("en-US", { minim
 export const fmtPct = n => n == null ? "–" : (n >= 0 ? "+" : "") + n.toFixed(2) + "%";
 export const fmtDate = d => d.toISOString().slice(0, 10);
 export const plClass = n => n == null ? "" : n >= 0 ? "pos" : "neg";
-export const fmtSigned = n => (n >= 0 ? "+$" : "-$") + fmtUSD(Math.abs(n));
+export const fmtSigned = (n, ccy = "USD") => (n >= 0 ? "+" : "-") + ccySym(ccy) + fmtUSD(Math.abs(n));
+// Money with its currency symbol: fmtMoney(1234.5, "THB") → "฿1,234.50"
+export const fmtMoney = (n, ccy = "USD") => n == null ? "–" : (n < 0 ? "-" : "") + ccySym(ccy) + fmtUSD(Math.abs(n));
 
 // Apple system colors (dark appearance)
 export const COLORS = ["#0A84FF","#30D158","#FF9F0A","#BF5AF2","#FF375F","#64D2FF","#FFD60A","#5E5CE6","#63E6E2","#FF453A","#AC8E68","#32ADE6"];
@@ -17,22 +22,37 @@ export const CHART_COLORS = {
   cursor: "rgba(235,235,245,.35)", dotStroke: "#1C1C1E",
 };
 
+// ---------- Money of one transaction (fills gaps when a CSV lacks a column) ----------
+const pxu = t => (t.price != null && t.shares != null ? t.price * t.shares : null);
+// Total paid: the saved amount; else for a Thai fund NAV × units (the fee is inside the NAV);
+// else invested + fee; else price × units.
+export const totalPaid = t => t.action === "Split" ? (t.amount ?? t.cost ?? 0) :
+  t.amount ?? (t.assetType === "fund" ? pxu(t) : null) ?? (t.cost != null ? t.cost + (t.fee || 0) : null) ?? pxu(t) ?? 0;
+// Invested (cost basis): the saved cost; else total paid − fee
+export const investedOf = t => t.cost ?? totalPaid(t) - (t.fee || 0);
+
 // ---------- Portfolio math ----------
-export function computeHoldings(txs) {
+// Every money figure of a holding is in the portfolio's base currency (cv.base): each transaction
+// is converted at its own trade-date rate, live prices at today's rate.
+export function computeHoldings(txs, cv) {
   const h = {};
   for (const t of txs) {
-    if (!h[t.ticker]) h[t.ticker] = { ticker: t.ticker, shares: 0, cost: 0, curValue: 0, hasCur: false };
-    const p = h[t.ticker];
+    const sym = txSymbol(t);
+    if (!h[sym]) h[sym] = { ticker: t.ticker, symbol: sym, assetType: t.assetType || null, shares: 0, cost: 0, curValue: 0, hasCur: false };
+    const p = h[sym];
+    if (t.assetType && !p.assetType) p.assetType = t.assetType;
+    // Split: every unit becomes splitTo/splitFrom units; cost basis and value are unchanged
+    if (isRatioSplit(t)) { p.shares *= splitFactor(t); continue; }
     const isRemove = t.action === "Sell";
     const shares = t.shares || 0;
-    const cost = t.cost != null ? t.cost : (t.amount || 0);
+    const cost = cv.tx(t, investedOf(t));
     if (isRemove) {
       // Remove current value proportionally to shares sold (sell rows carry no live value)
       if (p.shares > 0) p.curValue -= p.curValue * Math.min(shares / p.shares, 1);
       p.shares -= shares; p.cost -= cost;
     } else {
       p.shares += shares; p.cost += cost;
-      if (t.curValue != null) { p.curValue += t.curValue; p.hasCur = true; }
+      if (t.curValue != null) { p.curValue += cv.now(t.curValue, txCcy(t)); p.hasCur = true; }
     }
   }
   // Filter out fully sold positions (tiny float residue tolerated)
@@ -42,26 +62,31 @@ export function computeHoldings(txs) {
     .sort((a, b) => b.cost - a.cost);
 }
 
-// Returns new holding objects with live quote values applied (pure)
-export function applyLivePrices(holdings, quotes) {
+// Returns new holding objects with live quote values applied (pure).
+// livePrice/quoteCcy stay in the quote's own currency; livePriceBase/curValue are in the base currency.
+export function applyLivePrices(holdings, quotes, cv) {
   return holdings.map(p => {
-    const q = quotes[p.ticker];
-    if (!q || q.price == null) return p;
-    return { ...p, livePrice: q.price, liveChangePct: q.changePercent, curValue: q.price * p.shares, hasCur: true, live: true };
+    const q = quotes[p.symbol];
+    const assetType = p.assetType || inferAssetType(q?.quoteType);
+    if (!q || q.price == null) return { ...p, assetType };
+    const quoteCcy = q.currency === "THB" ? "THB" : "USD";
+    const livePriceBase = cv.now(q.price, quoteCcy);
+    return {
+      ...p, assetType, livePrice: q.price, quoteCcy, livePriceBase, liveChangePct: q.changePercent,
+      curValue: livePriceBase * p.shares, hasCur: true, live: true,
+    };
   });
 }
 
-// Net invested = buy Total paid − sell proceeds. Split rows are excluded, and a Sell
-// on the same day as a Split of the same ticker is a split artifact → skip it too.
-export function computeSummary(txs, holdings) {
-  const splitDays = new Set(txs.filter(t => t.action === "Split").map(t => t.ticker + "|" + fmtDate(t.date)));
+// Net invested = buy Total paid − sell proceeds. Split rows move no money and are excluded.
+// (Old Sell + Split pairs are converted to one ratio Split row when loaded / imported.)
+export function computeSummary(txs, holdings, cv) {
   const netInvested = txs.reduce((s, t) => {
     if (t.action === "Split") return s;
     if (t.action === "Sell") {
-      if (splitDays.has(t.ticker + "|" + fmtDate(t.date))) return s;
-      return s - ((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0));
+      return s - cv.tx(t, (t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0));
     }
-    return s + (t.amount ?? 0);
+    return s + cv.tx(t, totalPaid(t));
   }, 0);
   const curKnown = holdings.filter(p => p.hasCur);
   const curValue = curKnown.reduce((s, p) => s + p.curValue, 0);

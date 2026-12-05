@@ -25,7 +25,7 @@ export function PieFilter({ items, colorOf, unchecked, onToggle }) {
  * Donut chart + legend. items: [{ name, value }]. Slices sweep in clockwise one after another
  * and the total counts up (anime.js) whenever the data changes while visible.
  */
-export default function Donut({ id, items, colorOf, active, emptyText = "No data" }) {
+export default function Donut({ id, items, colorOf, active, emptyText = "No data", format = v => "$" + fmtUSD(v) }) {
   const sorted = items.slice().sort((a, b) => b.value - a.value);
   const total = sorted.reduce((s, p) => s + p.value, 0);
   const R = 15.9155, C = 100; // circumference = 100 → percent-based dasharray
@@ -56,7 +56,7 @@ export default function Donut({ id, items, colorOf, active, emptyText = "No data
         ))}
         {total > 0 && <>
           <text x="21" y="20.4" textAnchor="middle" className="donut-total">
-            <CountUpText value={total} />
+            <CountUp value={total} format={format} as="tspan" />
           </text>
           <text x="21" y="24.3" textAnchor="middle" className="donut-total-lbl">TOTAL</text>
         </>}
@@ -73,7 +73,3 @@ export default function Donut({ id, items, colorOf, active, emptyText = "No data
   );
 }
 
-// <tspan> version of CountUp for use inside SVG <text>
-function CountUpText({ value }) {
-  return <CountUp value={value} format={v => "$" + fmtUSD(v)} as="tspan" />;
-}
