@@ -1,0 +1,117 @@
+import { useRef, useState } from "react";
+import { useCountUp } from "../hooks/anime.js";
+
+// ---------- Icons (SF-symbol-like line icons) ----------
+const Svg = ({ children, className = "sf", sw = 1.8 }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw}
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
+);
+export const Icon = {
+  logo: () => <Svg><path d="M3 17l5-5 4 4 8-8" /><path d="M15 8h5v5" /></Svg>,
+  activity: () => <Svg><rect x="3" y="4" width="18" height="17" rx="3" /><path d="M3 9h18M8 2v4M16 2v4" /></Svg>,
+  holdings: () => <Svg><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M15 3.5A9 9 0 0 1 20.5 9H15z" /></Svg>,
+  performance: () => <Svg><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></Svg>,
+  simulate: () => <Svg><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></Svg>,
+  refresh: () => <Svg><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></Svg>,
+  upload: () => <Svg><path d="M12 15V3M7 8l5-5 5 5" /><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" /></Svg>,
+  sortUp: () => <Svg className="ln-icon icon-sort" sw={2}><path d="M6 15l6-6 6 6" /></Svg>,
+  sortDown: () => <Svg className="ln-icon icon-sort" sw={2}><path d="M6 9l6 6 6-6" /></Svg>,
+  edit: () => <Svg className="ln-icon icon-edit" sw={2}><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></Svg>,
+  del: () => <Svg className="ln-icon icon-del" sw={2}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" /></Svg>,
+};
+
+/** Number that counts from its previous value to the new one (anime.js). */
+export function CountUp({ value, format, className, as: Tag = "span" }) {
+  const ref = useRef(null);
+  useCountUp(ref, value, format);
+  return <Tag ref={ref} className={className} />;
+}
+
+/** Summary card. `value` + `format` → animated; `text` → static. */
+export function Card({ label, value, format, text, cls = "", delta, deltaCls = "" }) {
+  return (
+    <div className="card">
+      <div className="label">{label}</div>
+      <div className={"value " + cls}>
+        {value != null && isFinite(value) ? <CountUp value={value} format={format} /> : (text ?? "–")}
+      </div>
+      {delta != null && <div className={"delta " + deltaCls}>{delta}</div>}
+    </div>
+  );
+}
+
+/** Button whose label briefly flips to "Saved ✓" / "Failed ✗" after an async action. */
+export function SaveButton({ id, label, onSave, className }) {
+  const [status, setStatus] = useState(null);
+  const click = async () => {
+    try { await onSave(); setStatus("Saved ✓"); }
+    catch { setStatus("Failed ✗"); }
+    setTimeout(() => setStatus(null), 1500);
+  };
+  return <button id={id} className={className} onClick={click}>{status || label}</button>;
+}
+
+export const Hint = ({ children, style }) => (
+  <div className="hint" style={{ color: "var(--muted)", fontSize: 13, marginTop: 8, ...style }}>{children}</div>
+);
+
+// ---------- Shared floating tooltip (one element for heatmap + chart) ----------
+function getTip() {
+  let tip = document.getElementById("hmTip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.id = "hmTip";
+    document.body.appendChild(tip);
+  }
+  return tip;
+}
+export function showTip(e, html) {
+  const tip = getTip();
+  tip.innerHTML = html;
+  tip.style.display = "block";
+  const w = tip.offsetWidth;
+  const flip = e.clientX + 14 + w > window.innerWidth - 8; // flip left near the right edge
+  tip.style.left = (flip ? e.clientX - 14 - w : e.clientX + 14) + "px";
+  tip.style.top = (e.clientY + 14) + "px";
+}
+export function hideTip() {
+  const tip = document.getElementById("hmTip");
+  if (tip) tip.style.display = "none";
+}
+
+// ---------- Draggable, sortable table headers ----------
+/** Column drag-to-reorder. Returns per-column <th> props plus a guard for the click after a drag. */
+export function useColumnDrag(order, setOrder) {
+  const dragKey = useRef(null);
+  const dragging = useRef(false);
+  const [over, setOver] = useState(null);
+  const thProps = k => ({
+    draggable: true,
+    onDragStart: e => { dragKey.current = k; dragging.current = true; e.dataTransfer.effectAllowed = "move"; },
+    onDragEnd: () => { setTimeout(() => { dragging.current = false; }, 0); setOver(null); },
+    onDragOver: e => { e.preventDefault(); if (over !== k) setOver(k); },
+    onDragLeave: () => setOver(o => (o === k ? null : o)),
+    onDrop: e => {
+      e.preventDefault(); setOver(null);
+      const from = dragKey.current;
+      if (!from || from === k) return;
+      const next = order.slice();
+      const to = next.indexOf(k); // target's index before removal (same behavior as before)
+      next.splice(next.indexOf(from), 1);
+      next.splice(to, 0, from);
+      setOrder(next);
+    },
+  });
+  return { thProps, over, isDragging: () => dragging.current };
+}
+
+/** Sort rows by an accessor; nulls last; strings by localeCompare; Dates/numbers by difference. */
+export function sortRows(rows, valueOf, dir) {
+  return rows.slice().sort((a, b) => {
+    const va = valueOf(a), vb = valueOf(b);
+    if (va == null) return 1; if (vb == null) return -1;
+    if (va instanceof Date) return (va - vb) * dir;
+    if (typeof va === "string") return va.localeCompare(vb) * dir;
+    return (va - vb) * dir;
+  });
+}
