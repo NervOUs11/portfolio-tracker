@@ -11,7 +11,9 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, "data");
 
-app.use(express.json({ limit: "5mb" }));
+// 5 MB for normal saves; /api/restore parses its own (larger) body
+const jsonBody = express.json({ limit: "5mb" });
+app.use((req, res, next) => (req.path === "/api/restore" ? next() : jsonBody(req, res, next)));
 const DEV = process.argv.includes("--dev");
 
 const readJSON = (file, fallback) => {
@@ -408,6 +410,118 @@ app.post("/api/tags", (req, res) => {
   }
   writeJSON(TAG_FILE, tags);
   res.json({ ok: true, file: "data/tag.json" });
+});
+
+// ---- Watchlist stored in data/watchlist.json ([{ ticker, type }, …]) — shared by all portfolios ----
+const WATCH_FILE = path.join(DATA_DIR, "watchlist.json");
+const WATCH_TYPES = new Set(["stock", "etf", "fund", "crypto"]);
+
+app.get("/api/watchlist", (req, res) => res.json(readJSON(WATCH_FILE, [])));
+
+app.post("/api/watchlist", (req, res) => {
+  const seen = new Set();
+  const list = [];
+  for (const it of Array.isArray(req.body) ? req.body : []) {
+    const ticker = String(it?.ticker || "").trim().toUpperCase();
+    const type = WATCH_TYPES.has(it?.type) ? it.type : "stock";
+    const key = type + ":" + ticker;
+    if (!ticker || seen.has(key)) continue;
+    seen.add(key);
+    list.push({ ticker, type });
+  }
+  writeJSON(WATCH_FILE, list);
+  res.json(list);
+});
+
+// ---- Target allocation in data/targets.json — per portfolio (Main = "__all__"), per view ----
+// { <portfolio id>: { ticker: { VOO: 40, … }, type: { ETF: 50, … }, tag: { Core: 60, … } }, … }
+const TARGET_FILE = path.join(DATA_DIR, "targets.json");
+const TARGET_KINDS = ["ticker", "type", "tag"];
+
+app.get("/api/targets", (req, res) => res.json(readJSON(TARGET_FILE, {})));
+
+app.post("/api/targets", (req, res) => {
+  const pid = String(req.body?.pid || "").trim();
+  const kind = req.body?.kind;
+  if (!pid || !TARGET_KINDS.includes(kind)) return res.status(400).json({ error: "pid and kind required" });
+  const clean = {};
+  for (const [k, v] of Object.entries(req.body?.targets || {})) {
+    const n = +v;
+    if (String(k).trim() && isFinite(n) && n > 0) clean[String(k).trim()] = Math.round(n * 100) / 100;
+  }
+  const all = readJSON(TARGET_FILE, {});
+  all[pid] = { ...(all[pid] || {}), [kind]: clean };
+  writeJSON(TARGET_FILE, all);
+  res.json(all);
+});
+
+// ---- Backup / restore: everything the user entered, in one JSON file ----
+// Price caches and the fund list are left out (they're re-fetched). Restore replaces the current
+// data, after saving a copy of it to data/backups/before-restore-<time>.json.
+const BACKUP_VERSION = 1;
+const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+function collectBackup() {
+  const index = loadPortfolios();
+  const portfolios = {};
+  for (const p of index.portfolios) {
+    const dir = path.join(PF_DIR, p.id);
+    portfolios[p.id] = {
+      transactions: readJSON(path.join(dir, "transactions.json"), null),
+      cash: readJSON(path.join(dir, "cash.json"), null),
+    };
+  }
+  return {
+    app: "portfolio-tracker", version: BACKUP_VERSION, exportedAt: new Date().toISOString(),
+    index, portfolios,
+    wallet: readJSON(WALLET_FILE, null), notes: readJSON(NOTE_FILE, {}), tags: readJSON(TAG_FILE, {}),
+    watchlist: readJSON(WATCH_FILE, []), targets: readJSON(TARGET_FILE, {}),
+  };
+}
+
+app.get("/api/backup", (req, res) => {
+  res.setHeader("Content-Disposition", `attachment; filename="portfolio-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.json(collectBackup());
+});
+
+app.post("/api/restore", express.json({ limit: "50mb" }), (req, res) => {
+  const b = req.body;
+  if (!b || b.app !== "portfolio-tracker" || !b.index || !Array.isArray(b.index.portfolios) || !b.index.portfolios.length)
+    return res.status(400).json({ error: "not a portfolio-tracker backup" });
+  if (b.version > BACKUP_VERSION) return res.status(400).json({ error: "backup is from a newer version of the app" });
+  const ids = b.index.portfolios.map(p => p?.id);
+  if (!ids.every(id => typeof id === "string" && SAFE_ID.test(id)) || new Set(ids).size !== ids.length)
+    return res.status(400).json({ error: "backup has invalid portfolio ids" });
+
+  // Safety copy of what's there now
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  writeJSON(path.join(DATA_DIR, "backups", `before-restore-${stamp}.json`), collectBackup());
+
+  // Replace portfolios: drop folders not in the backup, write every portfolio's files
+  const keep = new Set(ids);
+  if (fs.existsSync(PF_DIR)) for (const d of fs.readdirSync(PF_DIR)) {
+    if (!keep.has(d)) fs.rmSync(path.join(PF_DIR, d), { recursive: true, force: true });
+  }
+  for (const p of b.index.portfolios) {
+    const dir = path.join(PF_DIR, p.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const data = b.portfolios?.[p.id] || {};
+    const txFile = path.join(dir, "transactions.json"), cashFile = path.join(dir, "cash.json");
+    if (data.transactions) writeJSON(txFile, data.transactions); else fs.rmSync(txFile, { force: true });
+    if (data.cash) writeJSON(cashFile, data.cash); else fs.rmSync(cashFile, { force: true });
+  }
+  writeJSON(PF_FILE, {
+    portfolios: b.index.portfolios.map(p => ({
+      id: p.id, name: cleanName(p.name) || p.id, baseCurrency: CURRENCIES.includes(p.baseCurrency) ? p.baseCurrency : "USD",
+      createdAt: p.createdAt || new Date().toISOString(),
+    })),
+  });
+  if (b.wallet) writeJSON(WALLET_FILE, cleanWallet(b.wallet));
+  writeJSON(NOTE_FILE, b.notes && typeof b.notes === "object" ? b.notes : {});
+  writeJSON(TAG_FILE, b.tags && typeof b.tags === "object" ? b.tags : {});
+  writeJSON(WATCH_FILE, Array.isArray(b.watchlist) ? b.watchlist : []);
+  writeJSON(TARGET_FILE, b.targets && typeof b.targets === "object" ? b.targets : {});
+  res.json({ ok: true, portfolios: ids.length, safetyCopy: `data/backups/before-restore-${stamp}.json` });
 });
 
 // ---- Front end: Vite dev middleware (npm run dev) or the built dist/ (npm start) ----

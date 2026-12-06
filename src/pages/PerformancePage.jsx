@@ -5,6 +5,8 @@ import { ccySym } from "../lib/assets.js";
 import { BENCHMARKS, filterChart, rangeMWR, rangeTWR, monthlyReturns, drawdowns } from "../lib/performance.js";
 import { useAnime } from "../hooks/anime.js";
 import { Card, Icon, InfoTip, SectionHead, Drawer, showTip, hideTip } from "../components/common.jsx";
+import Select from "../components/Select.jsx";
+import { exportSvgPng, today } from "../lib/exportImage.js";
 
 const pctFmt = v => fmtPct(v);
 const pct = r => (r == null || !isFinite(r) ? "–" : fmtPct(r * 100));
@@ -544,6 +546,18 @@ function ValueChart({ chart: full, active, base }) {
         <div className="sec-title">
           <h2>Portfolio value over time</h2>
           <InfoTip title="MWR หรือ TWR?" width={360}>{TXT.chartModes}{base === "THB" && TXT.thb}</InfoTip>
+          <button type="button" className="png-btn" title="Download this chart as PNG" aria-label="Download chart as PNG"
+            onClick={() => {
+              const el = document.getElementById("valueChart");
+              if (!el) return;
+              exportSvgPng({
+                svg: el, filename: `portfolio-value-${today()}.png`, width: 1000,
+                title: "Portfolio value over time",
+                subtitle: `${rangeLabel} · ${mode === "mwr" ? "Money-weighted" : "Time-weighted"} · ${subViews.opts.find(o => o[0] === subViews.value)?.[1]} · ${base}`,
+                legend: LEGEND_ORDER.map(k => shown.find(x => x.key === k)).filter(Boolean)
+                  .map(x => ({ color: x.color === C.inv ? "rgba(235,235,245,.6)" : x.color, label: x.label, value: fmtVal(rows[rows.length - 1][x.key]).replace(/<[^>]+>/g, "") })),
+              });
+            }}><Icon.download /> PNG</button>
         </div>
         <div className="mode-switch" role="tablist" aria-label="Return method">
           {[["mwr", "MWR", "Money-weighted"], ["twr", "TWR", "Time-weighted"]].map(([k, l, s]) => (
@@ -559,11 +573,9 @@ function ValueChart({ chart: full, active, base }) {
           {rangeBtns.map(([k, l]) => (
             <button key={k} className={"cr-btn" + (range === k ? " active" : "")} onClick={() => setRange(k)}>{l}</button>
           ))}
-          <select value={String(range).startsWith("y:") ? String(range).slice(2) : ""}
-            onChange={e => e.target.value && setRange("y:" + e.target.value)}>
-            <option value="">Year…</option>
-            {yearOpts.map(y => <option key={y} value={y}>{y}</option>)}
-          </select>
+          <Select value={String(range).startsWith("y:") ? String(range).slice(2) : ""} placeholder="Year…" ariaLabel="Year"
+            className={String(range).startsWith("y:") ? "active" : ""} menuWidth={90}
+            onChange={v => setRange("y:" + v)} options={yearOpts.map(String)} />
         </div>
         <span className="range-label">{rangeLabel}</span>
         <div className="chart-range seg-sm sub-view" role="tablist" aria-label="Chart view">
