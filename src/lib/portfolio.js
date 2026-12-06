@@ -3,8 +3,13 @@ import { isRatioSplit, splitFactor } from "./splits.js";
 
 // ---------- Formatting ----------
 export const fmtUSD = n => n == null ? "–" : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-// Display shares with exactly 3 decimals; the underlying value keeps full precision for math
-export const fmtSh  = n => n == null ? "–" : n.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+// Display units with exactly 3 decimals (8 for crypto, satoshi precision); full precision is kept for math
+export const unitDecimals = type => (type === "crypto" ? 8 : 3);
+export const fmtSh = (n, type) => {
+  if (n == null) return "–";
+  const d = unitDecimals(type);
+  return n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+};
 export const fmtPct = n => n == null ? "–" : (n >= 0 ? "+" : "") + n.toFixed(2) + "%";
 export const fmtDate = d => d.toISOString().slice(0, 10);
 export const plClass = n => n == null ? "" : n >= 0 ? "pos" : "neg";

@@ -35,7 +35,7 @@ export default function HoldingsPage({ active, holdings, cashBalances, cashShare
           <Hint style={{ fontSize: 12, marginTop: 10 }}>
             * Price is in the asset's own currency; every other amount is in {cv.base} — past trades converted at
             their trade-date rate, current value at today's rate (1 USD = {cv.live.toFixed(2)} THB).
-            Live prices: Yahoo Finance (stocks, ETFs, crypto) and Finnomena (Thai fund NAV).
+            Live prices: Yahoo Finance (stocks, ETFs), Binance / Bitkub (crypto) and Finnomena (Thai fund NAV).
             Drag column headers to reorder — your layout is remembered.
           </Hint>
         </div>
@@ -98,7 +98,7 @@ function HoldingCell({ k, p, tags, onTagsChange, base }) {
     case "price": return <td>{p.live
       ? <>{fmtMoney(p.livePrice, p.quoteCcy)} <span className={plClass(p.liveChangePct)} style={{ fontSize: 11 }}>{fmtPct(p.liveChangePct)}</span></>
       : "–"}</td>;
-    case "shares": return <td>{fmtSh(p.shares)}</td>;
+    case "shares": return <td>{fmtSh(p.shares, p.assetType)}</td>;
     case "curValue": return <td>{p.hasCur ? fmtMoney(p.curValue, base) : "–"}</td>;
     case "avgCost": return <td>{fmtMoney(p.shares ? p.cost / p.shares : null, base)}</td>;
     case "cost": return <td>{fmtMoney(p.cost, base)}</td>;

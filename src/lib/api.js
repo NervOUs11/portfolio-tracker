@@ -1,6 +1,7 @@
 // Thin wrappers over the local Express API. Every call fails soft (server not running → defaults).
 import { nextTxId } from "./parse.js";
 import { convertSplitPairs } from "./splits.js";
+import { normCryptoTx } from "./assets.js";
 
 const getJSON = async (url, fallback) => {
   try {
@@ -65,7 +66,11 @@ export async function loadSavedTransactions(pid) {
   if (!data || !Array.isArray(data.transactions) || !data.transactions.length) return null;
   // Saved data from before ratio splits may still hold Sell + Split pairs: convert them in memory
   // (the file is rewritten in the new form on the next save)
-  const { txs } = convertSplitPairs(data.transactions.map(t => ({ id: t.id || nextTxId(), ...t, date: new Date(t.date) })));
+  // Pair tickers saved before they were normalized (THB_BTC) load as the coin paid in that currency
+  const { txs } = convertSplitPairs(data.transactions.map(t => {
+    const { ccyDefaulted, ...n } = normCryptoTx(t);
+    return { id: t.id || nextTxId(), ...n, date: new Date(t.date) };
+  }));
   return { fileName: data.fileName || "saved portfolio", txs };
 }
 

@@ -123,6 +123,104 @@ async function fundHistory(code, fromISO) {
     .filter(x => x.close != null && x.date >= fromISO);
 }
 
+// ---- Crypto (Binance first, Bitkub as fallback) ----
+// Coins travel as "<COIN>-USD" (BTC-USD). Binance prices them against USDT (≈ USD); a coin Binance
+// doesn't list (KUB, SIX…) is priced in THB from Bitkub. Yahoo is only the last resort.
+const CRYPTO_RE = /^([A-Z0-9]{1,15})-(USD|USDT|THB)$/;
+const BINANCE = "https://api.binance.com/api/v3";
+const BITKUB = "https://api.bitkub.com";
+const COIN_LIST_FILE = path.join(DATA_DIR, "crypto-list.json");
+let coinIndex = null; // { fetchedAt, coins: [{ code, name, binance, bitkub }] }
+
+const getJSONOk = async url => {
+  const r = await fetch(url, { headers: UA });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+};
+
+async function loadCoinIndex() {
+  const fresh = idx => idx?.coins && Date.now() - idx.fetchedAt < 24 * 3600e3;
+  if (!fresh(coinIndex)) coinIndex = readJSON(COIN_LIST_FILE, null);
+  if (fresh(coinIndex)) return coinIndex;
+  const [bn, bk] = await Promise.allSettled([
+    getJSONOk(`${BINANCE}/exchangeInfo?permissions=SPOT&symbolStatus=TRADING`),
+    getJSONOk(`${BITKUB}/api/v3/market/symbols`),
+  ]);
+  const coins = {};
+  const add = (code, patch) => { coins[code] = { code, name: "", binance: false, bitkub: false, ...coins[code], ...patch }; };
+  for (const s of bn.value?.symbols || []) if (s.quoteAsset === "USDT") add(s.baseAsset, { binance: true });
+  for (const s of bk.value?.result || []) if (s.quote_asset === "THB" && s.base_asset) {
+    const name = String(s.description || "").replace(/^Thai Baht to\s*/i, "");
+    add(s.base_asset.toUpperCase(), { bitkub: true, name });
+  }
+  if (!Object.keys(coins).length) {
+    if (coinIndex?.coins) return coinIndex; // stale beats nothing
+    throw new Error("coin lists unavailable");
+  }
+  coinIndex = { fetchedAt: Date.now(), coins: Object.values(coins) };
+  writeJSON(COIN_LIST_FILE, coinIndex);
+  return coinIndex;
+}
+
+async function binanceQuote(coin) {
+  const d = await getJSONOk(`${BINANCE}/ticker/24hr?symbol=${coin}USDT`);
+  if (d?.lastPrice == null) throw new Error("no price");
+  return { price: +d.lastPrice, changePercent: +d.priceChangePercent, currency: "USD", source: "Binance" };
+}
+
+async function bitkubQuote(coin) {
+  const d = (await getJSONOk(`${BITKUB}/api/v3/market/ticker?sym=${coin}_THB`))?.[0];
+  if (d?.last == null) throw new Error("no price");
+  return { price: +d.last, changePercent: d.percent_change != null ? +d.percent_change : null, currency: "THB", source: "Bitkub" };
+}
+
+async function cryptoQuotes(symbols) {
+  const out = {};
+  await Promise.all(symbols.map(async (sym) => {
+    const [, coin, quote] = sym.match(CRYPTO_RE);
+    const order = quote === "THB" ? [bitkubQuote, binanceQuote] : [binanceQuote, bitkubQuote];
+    for (const fn of order) {
+      try {
+        out[sym] = { ...(await fn(coin)), quoteType: "CRYPTOCURRENCY", marketState: null };
+        return;
+      } catch { /* try the next exchange */ }
+    }
+  }));
+  return out;
+}
+
+async function binanceHistory(coin, fromSec) {
+  const series = [];
+  let start = fromSec * 1000;
+  for (let page = 0; page < 20; page++) {
+    const rows = await getJSONOk(`${BINANCE}/klines?symbol=${coin}USDT&interval=1d&limit=1000&startTime=${start}`);
+    for (const k of rows) series.push({ date: new Date(k[0]).toISOString().slice(0, 10), close: +k[4] });
+    if (rows.length < 1000) break;
+    start = rows[rows.length - 1][0] + 86400e3;
+  }
+  if (!series.length) throw new Error("no data");
+  return { series, currency: "USD", source: "Binance" };
+}
+
+async function bitkubHistory(coin, fromSec) {
+  const now = Math.floor(Date.now() / 1000);
+  const d = await getJSONOk(`${BITKUB}/tradingview/history?symbol=${coin}_THB&resolution=1D&from=${fromSec}&to=${now}`);
+  if (d?.s !== "ok" || !d.t?.length) throw new Error("no data");
+  const series = d.t.map((t, i) => ({ date: new Date(t * 1000).toISOString().slice(0, 10), close: d.c[i] }))
+    .filter(x => x.close != null);
+  return { series, currency: "THB", source: "Bitkub" };
+}
+
+async function cryptoHistory(symbol, fromSec) {
+  const [, coin, quote] = symbol.match(CRYPTO_RE);
+  const order = quote === "THB" ? [bitkubHistory, binanceHistory] : [binanceHistory, bitkubHistory];
+  let err;
+  for (const fn of order) {
+    try { return await fn(coin, fromSec); } catch (e) { err = e; }
+  }
+  throw err;
+}
+
 // ---- Symbol search for the transaction form's ticker dropdown ----
 // GET /api/search?q=app&type=stock|etf|crypto|fund → { results: [{ symbol, name, exchange }] }
 // Thai funds: matched locally against Finnomena's fund list (code first, then Thai name).
@@ -150,6 +248,26 @@ app.get("/api/search", async (req, res) => {
         .slice(0, 12).map(([, f]) => ({ symbol: f.code, name: f.name, exchange: "Thai fund" }));
       return res.json({ results });
     }
+    if (type === "crypto") {
+      try {
+        const { coins } = await loadCoinIndex();
+        const Q = q.toUpperCase();
+        const rank = c => {
+          if (c.code === Q) return 0;
+          if (c.code.startsWith(Q)) return 1;
+          if (c.name.toUpperCase().startsWith(Q)) return 2;
+          if (c.code.includes(Q) || c.name.toUpperCase().includes(Q)) return 3;
+          return -1;
+        };
+        const results = coins.map(c => [rank(c), c]).filter(([r]) => r >= 0)
+          .sort((a, b) => a[0] - b[0] || b[1].binance - a[1].binance || a[1].code.length - b[1].code.length)
+          .slice(0, 12).map(([, c]) => ({
+            symbol: c.code, name: c.name,
+            exchange: [c.binance && "Binance", c.bitkub && "Bitkub"].filter(Boolean).join(" · "),
+          }));
+        return res.json({ results });
+      } catch { /* exchanges unreachable: fall back to Yahoo's search */ }
+    }
     const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}`
       + "&quotesCount=15&newsCount=0&listsCount=0";
     const r = await fetch(url, { headers: UA });
@@ -171,10 +289,12 @@ app.get("/api/quotes", async (req, res) => {
     .split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
   if (!symbols.length) return res.status(400).json({ error: "symbols query param required" });
   const funds = symbols.filter(s => s.startsWith(FUND_PREFIX));
-  const yahoo = symbols.filter(s => !s.startsWith(FUND_PREFIX));
-  let quotes = {};
+  const crypto = symbols.filter(s => CRYPTO_RE.test(s));
+  let quotes = crypto.length ? await cryptoQuotes(crypto) : {};
+  // Coins neither exchange lists still get a chance on Yahoo
+  const yahoo = symbols.filter(s => !s.startsWith(FUND_PREFIX) && !quotes[s]);
   if (yahoo.length) {
-    try { quotes = await quotesViaLibrary(yahoo); } catch { /* fall through to chart */ }
+    try { Object.assign(quotes, await quotesViaLibrary(yahoo)); } catch { /* fall through to chart */ }
     const missing = yahoo.filter(s => !quotes[s]);
     if (missing.length) Object.assign(quotes, await quotesViaChart(missing));
   }
@@ -209,12 +329,17 @@ app.get("/api/history", async (req, res) => {
   const file = path.join(HIST_DIR, symbol.replace(/[^A-Z0-9.\-=]/g, "_") + ".json");
 
   const cached = readJSON(file, null);
-  if (cached?.v === 4 && cached.fromSec <= fromSec && Date.now() - cached.fetchedAt < 12 * 3600e3)
+  if (cached?.v === 5 && cached.fromSec <= fromSec && Date.now() - cached.fetchedAt < 12 * 3600e3)
     return res.json(cached);
 
   try {
-    let series, dividends = [], splits = [], currency;
-    if (isFund) {
+    let series, dividends = [], splits = [], currency, crypto = null;
+    if (CRYPTO_RE.test(symbol)) {
+      try { crypto = await cryptoHistory(symbol, fromSec); } catch { /* Yahoo below */ }
+    }
+    if (crypto) {
+      ({ series, currency } = crypto);
+    } else if (isFund) {
       series = await fundHistory(symbol.slice(FUND_PREFIX.length), fromISO);
       currency = "THB";
     } else {
@@ -241,7 +366,7 @@ app.get("/api/history", async (req, res) => {
       currency = result?.meta?.currency || "USD";
     }
     if (!series.length) throw new Error("no data");
-    const payload = { v: 4, symbol, fromSec, fetchedAt: Date.now(), currency, series, dividends, splits };
+    const payload = { v: 5, symbol, fromSec, fetchedAt: Date.now(), currency, series, dividends, splits };
     writeJSON(file, payload);
     res.json(payload);
   } catch (e) {

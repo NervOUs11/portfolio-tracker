@@ -15,6 +15,7 @@ export default function SimulatePage({ active, holdings, cashBase, base }) {
 
   const rows = mode === "buy" ? buyRows : tgtRows;
   const setRows = mode === "buy" ? setBuyRows : setTgtRows;
+  const typeOf = ticker => holdings.find(p => p.ticker === ticker)?.assetType;
 
   const result = useMemo(
     () => (mode === "buy" ? simulateBuys(buyRows, holdings, cashBase) : solveTargets(tgtRows, holdings, cashBase)),
@@ -141,8 +142,8 @@ function SimResult({ mode, result: R, active, usd }) {
                       <td className="ticker left">{p.ticker}{!R.map[p.ticker] ? " (new)" : ""}</td>
                       <td>{now.toFixed(2)}% → {p.pct}%</td>
                       <td>{p.act === "hold" ? <span style={{ color: "var(--muted)" }}>on target</span>
-                        : p.act === "buy" ? <span className="pos">buy {fmtSh(p.shares)} shares</span>
-                        : <span className="neg">sell {fmtSh(p.shares)} shares</span>}</td>
+                        : p.act === "buy" ? <span className="pos">buy {fmtSh(p.shares, typeOf(p.ticker))} shares</span>
+                        : <span className="neg">sell {fmtSh(p.shares, typeOf(p.ticker))} shares</span>}</td>
                       <td>{p.act === "hold" ? "–" : usd(Math.abs(p.D))}</td>
                       <td>{p.act === "hold" ? "–" : usd(p.fee)}</td>
                     </tr>
