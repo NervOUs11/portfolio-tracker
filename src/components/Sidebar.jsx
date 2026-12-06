@@ -8,6 +8,7 @@ export const TABS = [
   { id: "tab-activity", label: "Activity", icon: Icon.activity, group: "Overview" },
   { id: "tab-holdings", label: "Holdings", icon: Icon.holdings, group: "Overview" },
   { id: "tab-performance", label: "Performance", icon: Icon.performance, group: "Overview" },
+  { id: "tab-dividends", label: "Dividends", icon: Icon.dividends, group: "Income" },
   { id: "tab-simulate", label: "Simulate", icon: Icon.simulate, group: "Tools" },
 ];
 

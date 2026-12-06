@@ -6,7 +6,7 @@ import { makeConverter, CURRENCIES, ccySym } from "./lib/assets.js";
 import { computePerformance } from "./lib/performance.js";
 import { parseCSV, detectColumns, buildTransactions } from "./lib/parse.js";
 import { useAnime, fadeUp, REDUCED_MOTION } from "./hooks/anime.js";
-import { Card, Icon } from "./components/common.jsx";
+import { Card, Icon, ConfirmDialog, PromptDialog } from "./components/common.jsx";
 import Sidebar, { TABS, ALL_ID } from "./components/Sidebar.jsx";
 import Dropzone from "./components/Dropzone.jsx";
 import ImportReview from "./components/ImportReview.jsx";
@@ -15,6 +15,7 @@ import { convertSplitPairs, checkSplitsWithYahoo } from "./lib/splits.js";
 import ActivityPage from "./pages/ActivityPage.jsx";
 import HoldingsPage from "./pages/HoldingsPage.jsx";
 import PerformancePage from "./pages/PerformancePage.jsx";
+import DividendsPage from "./pages/DividendsPage.jsx";
 import SimulatePage from "./pages/SimulatePage.jsx";
 import CashPage from "./pages/CashPage.jsx";
 import { CASH_ID, EXTRA_RATE_SYMBOLS, thbRates, cashValue, scaleBalances } from "./lib/wallet.js";
@@ -162,7 +163,7 @@ export default function App() {
   // The request keeps running if you leave the page; only a newer request (new data, another
   // base currency or "Refresh prices") supersedes it. A failed request is retried on the next visit.
   useEffect(() => {
-    if (tab !== "tab-performance") return;
+    if (tab !== "tab-performance" && tab !== "tab-dividends") return; // dividends come from the same history
     if (!txs.length) { perfReq.current = null; setPerf({ status: "empty" }); return; }
     const cur = perfReq.current;
     if (cur && cur.txs === txs && cur.rk === refreshKey && cur.base === base && !cur.failed) return;
@@ -234,27 +235,27 @@ export default function App() {
 
   const updateTags = useCallback(next => { setTags(next); api.saveTags(next); }, []);
 
-  const createPortfolio = async () => {
-    const name = prompt("Name of the new portfolio (e.g. Crypto, Thai funds, Retirement)");
-    if (!name?.trim()) return;
+  // Which portfolio dialog is open: "create" | "rename" | "delete" | null
+  const [pfDialog, setPfDialog] = useState(null);
+  const createPortfolio = async name => {
+    setPfDialog(null);
     try {
       const p = await api.createPortfolio(name.trim(), base);
       setPortfolios(ps => [...ps, p]);
       setActiveId(p.id);
     } catch (e) { alert("Could not create the portfolio: " + e.message); }
   };
-  const renamePortfolio = async () => {
-    if (!portfolio) return;
-    const name = prompt("Rename portfolio", portfolio.name);
-    if (!name?.trim() || name.trim() === portfolio.name) return;
+  const renamePortfolio = async name => {
+    setPfDialog(null);
+    if (!portfolio || !name?.trim() || name.trim() === portfolio.name) return;
     try {
       const p = await api.updatePortfolio(portfolio.id, { name: name.trim() });
       setPortfolios(ps => ps.map(x => (x.id === p.id ? p : x)));
     } catch (e) { alert("Could not rename: " + e.message); }
   };
   const deletePortfolio = async () => {
+    setPfDialog(null);
     if (!portfolio || portfolios.length < 2) return;
-    if (!confirm(`Delete the portfolio "${portfolio.name}" and all of its ${txs.length} transactions? This can't be undone. Its share of the cash goes back to unallocated.`)) return;
     try {
       await api.deletePortfolio(portfolio.id);
       const rest = portfolios.filter(x => x.id !== portfolio.id);
@@ -300,7 +301,24 @@ export default function App() {
       <Sidebar tab={tab} setTab={setTab} hasData={hasData} live={live} quotesAt={quotesAt}
         onRefresh={refresh} onReset={isAll || isCash ? null : openImport} cashMode={isCash}
         portfolios={portfolios} activeId={activeId} onSelect={setActiveId}
-        onCreate={createPortfolio} onRename={renamePortfolio} onDelete={deletePortfolio} />
+        onCreate={() => setPfDialog("create")}
+        onRename={() => portfolio && setPfDialog("rename")}
+        onDelete={() => portfolio && portfolios.length > 1 && setPfDialog("delete")} />
+      {pfDialog === "create" && (
+        <PromptDialog title="New portfolio" label="Name" placeholder="e.g. Crypto, Thai funds, Retirement"
+          confirmLabel="Create" onSubmit={createPortfolio} onCancel={() => setPfDialog(null)} />
+      )}
+      {pfDialog === "rename" && portfolio && (
+        <PromptDialog title="Rename portfolio" label="Name" initial={portfolio.name}
+          confirmLabel="Rename" onSubmit={renamePortfolio} onCancel={() => setPfDialog(null)} />
+      )}
+      {pfDialog === "delete" && portfolio && (
+        <ConfirmDialog title={`Delete "${portfolio.name}"?`} confirmLabel="Delete portfolio" danger
+          onConfirm={deletePortfolio} onCancel={() => setPfDialog(null)}>
+          <p>This deletes the portfolio and all of its <b>{txs.length} transactions</b>. This can't be undone.</p>
+          <p>Its share of the cash goes back to unallocated.</p>
+        </ConfirmDialog>
+      )}
       <main className="main" ref={mainRef}>
         <div className="container">
           {showImport && pendingImport && (
@@ -364,6 +382,9 @@ export default function App() {
               </div>
               <div className={"tab-page" + (tab === "tab-performance" ? " active" : "")} ref={el => (pageRefs.current["tab-performance"] = el)}>
                 <PerformancePage active={tab === "tab-performance"} perf={perf} />
+              </div>
+              <div className={"tab-page" + (tab === "tab-dividends" ? " active" : "")} ref={el => (pageRefs.current["tab-dividends"] = el)}>
+                <DividendsPage active={tab === "tab-dividends"} perf={perf} />
               </div>
               <div className={"tab-page" + (tab === "tab-simulate" ? " active" : "")} ref={el => (pageRefs.current["tab-simulate"] = el)}>
                 <SimulatePage active={tab === "tab-simulate"} holdings={holdings} cashBase={cashBase} base={base} />
