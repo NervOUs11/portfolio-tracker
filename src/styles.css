@@ -573,6 +573,36 @@ tbody tr:hover { background: rgba(255,255,255,.035); }
 .modal-body b { color: var(--text); font-weight: 600; }
 .modal-body p + p { margin-top: 8px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+/* Tall content (transaction form) scrolls the backdrop, not the modal, so dropdowns aren't clipped */
+.modal-backdrop { overflow-y: auto; }
+/* Open/close motion is done in JS with anime.js (grows out of the clicked button) */
+.modal-backdrop, .modal { animation: none; }
+@media (prefers-reduced-motion: no-preference) { .modal { will-change: transform, opacity; } }
+.modal { margin: auto; }
+.modal-wide { width: min(760px, 100%); padding: 22px 22px 18px; }
+.modal-wide .tx-form { display: flex; margin: 0; padding: 0; background: transparent; }
+.modal-wide .tx-form-title { font-size: 17px; margin: 0; }
+.modal-wide .tx-form-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px 14px; }
+.modal-wide .tx-form input, .modal-wide .tx-form select, .modal-wide .tx-form .ts-wrap input { width: 100%; }
+.modal-wide .tx-form .ts-wrap { width: 100%; }
+/* Search results open over the form, anchored to the field's right edge so they stay inside the popup */
+.modal-wide .ts-menu { left: auto; right: 0; width: 340px; max-width: calc(100vw - 48px); }
+.modal-backdrop { overflow-x: hidden; }
+.modal-wide .tx-form .ratio-inputs input { width: 62px; }
+.modal-wide .tx-form-actions { justify-content: flex-end; padding-top: 4px; }
+.tx-form-error { font-size: 13px; color: #FF6961; background: rgba(255,69,58,.14); border-radius: var(--radius-sm); padding: 8px 12px; }
+.btn-danger {
+  border: none; border-radius: 980px; padding: 8px 18px; font-size: 13px; font-weight: 500;
+  cursor: pointer; background: var(--red); color: #fff; transition: background .15s, transform .1s;
+}
+.btn-danger:hover { background: #FF6961; }
+.btn-danger:active { transform: scale(.97); }
+.modal-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.modal-field input {
+  background: var(--fill); color: var(--text); border: 1px solid transparent; border-radius: var(--radius-sm);
+  padding: 9px 12px; font-size: 14px; outline: none; transition: border-color .15s, box-shadow .15s;
+}
+.modal-field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(10,132,255,.3); }
 @keyframes modalFade { from { opacity: 0; } }
 @keyframes modalPop { from { opacity: 0; transform: scale(.94); } }
 @media (prefers-reduced-motion: reduce) { .modal-backdrop, .modal { animation: none; } }
