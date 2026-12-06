@@ -15,6 +15,7 @@ import { convertSplitPairs, checkSplitsWithYahoo } from "./lib/splits.js";
 import ActivityPage from "./pages/ActivityPage.jsx";
 import HoldingsPage from "./pages/HoldingsPage.jsx";
 import PerformancePage from "./pages/PerformancePage.jsx";
+import DividendsPage from "./pages/DividendsPage.jsx";
 import SimulatePage from "./pages/SimulatePage.jsx";
 import CashPage from "./pages/CashPage.jsx";
 import { CASH_ID, EXTRA_RATE_SYMBOLS, thbRates, cashValue, scaleBalances } from "./lib/wallet.js";
@@ -162,7 +163,7 @@ export default function App() {
   // The request keeps running if you leave the page; only a newer request (new data, another
   // base currency or "Refresh prices") supersedes it. A failed request is retried on the next visit.
   useEffect(() => {
-    if (tab !== "tab-performance") return;
+    if (tab !== "tab-performance" && tab !== "tab-dividends") return; // dividends come from the same history
     if (!txs.length) { perfReq.current = null; setPerf({ status: "empty" }); return; }
     const cur = perfReq.current;
     if (cur && cur.txs === txs && cur.rk === refreshKey && cur.base === base && !cur.failed) return;
@@ -364,6 +365,9 @@ export default function App() {
               </div>
               <div className={"tab-page" + (tab === "tab-performance" ? " active" : "")} ref={el => (pageRefs.current["tab-performance"] = el)}>
                 <PerformancePage active={tab === "tab-performance"} perf={perf} />
+              </div>
+              <div className={"tab-page" + (tab === "tab-dividends" ? " active" : "")} ref={el => (pageRefs.current["tab-dividends"] = el)}>
+                <DividendsPage active={tab === "tab-dividends"} perf={perf} />
               </div>
               <div className={"tab-page" + (tab === "tab-simulate" ? " active" : "")} ref={el => (pageRefs.current["tab-simulate"] = el)}>
                 <SimulatePage active={tab === "tab-simulate"} holdings={holdings} cashBase={cashBase} base={base} />
