@@ -4,7 +4,7 @@ import { fmtSh, fmtDate, fmtMoney, totalPaid, investedOf, loadPref, savePref, lo
 import { ASSET_TYPES, CURRENCIES, assetLabel, assetColor, txCcy, txSymbol, ccySym } from "../lib/assets.js";
 import { parseDate, nextTxId } from "../lib/parse.js";
 import { useAnime } from "../hooks/anime.js";
-import { Icon, showTip, hideTip, useColumnDrag, sortRows, ConfirmDialog } from "../components/common.jsx";
+import { Icon, showTip, hideTip, useColumnDrag, sortRows, ConfirmDialog, Modal } from "../components/common.jsx";
 import TickerSearch from "../components/TickerSearch.jsx";
 import { isRatioSplit, splitFactor, fmtRatio } from "../lib/splits.js";
 
@@ -161,7 +161,8 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [editingId, setEditingId] = useState(null);
-  const formRef = useRef(null);
+  const [formError, setFormError] = useState("");
+  const [pendingDel, setPendingDel] = useState(null); // transaction awaiting delete confirmation
 
   const tickers = useMemo(() => [...new Set(txs.map(t => t.ticker))].sort(), [txs]);
   const actions = useMemo(() => [...new Set(txs.map(t => t.action))].sort(), [txs]);
@@ -213,6 +214,7 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
   const costVal = amountVal.trim() === "" ? "" : (parseFloat(amountVal) - (parseFloat(form.fee) || 0)).toFixed(2);
   const resetForm = () => {
     setEditingId(null);
+    setFormError("");
     setForm(f => ({ ...EMPTY_FORM, currency: cv.base, pid: portfolios ? (f.pid || portfolios[0]?.id || "") : "" }));
   };
   // A Thai fund is bought in baht — switch the currency along with the type
@@ -229,14 +231,8 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
   const autoFx = cv.rateOn(form.date || new Date().toISOString().slice(0, 10));
   const sym = ccySym(form.currency);
 
-  const openForm = () => {
-    resetForm();
-    setShowForm(s => !s);
-    // the form expands with an anime.js height tween (see effect below)
-  };
-  useAnime(formRef, root => {
-    animate(root, { opacity: { from: 0, to: 1 }, y: { from: -8, to: 0 }, duration: 360, ease: "outQuart" });
-  }, [showForm, editingId], showForm);
+  const openForm = () => { resetForm(); setShowForm(true); };
+  const closeForm = () => { resetForm(); setShowForm(false); };
 
   const submit = e => {
     e.preventDefault();
@@ -247,15 +243,15 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
       price: num(form.price), shares: num(form.shares), amount: num(amountVal),
       fee: num(form.fee), cost: num(costVal), note: form.note.trim(), splitTo: null, splitFrom: null,
     };
-    if (!v.date || !v.ticker || !v.action) { alert("Date, ticker, and action are required."); return; }
+    if (!v.date || !v.ticker || !v.action) { setFormError("Date, ticker, and action are required."); return; }
     if (portfolios) {
-      if (!form.pid) { alert("Choose the portfolio this transaction belongs to."); return; }
+      if (!form.pid) { setFormError("Choose the portfolio this transaction belongs to."); return; }
       v.pid = form.pid; // Main: the row is saved in (or moved to) that portfolio
     }
     if (isSplit) {
       // A split only carries its ratio: units × splitTo/splitFrom, no money, cost basis unchanged
       const to = num(form.splitTo), from = num(form.splitFrom);
-      if (!(to > 0) || !(from > 0)) { alert("Enter the split ratio, e.g. 4 : 1."); return; }
+      if (!(to > 0) || !(from > 0)) { setFormError("Enter the split ratio, e.g. 4 : 1."); return; }
       Object.assign(v, { splitTo: to, splitFrom: from, price: null, shares: null, amount: null, fee: null, cost: null, fx: null });
     }
     if (editingId) {
@@ -284,13 +280,14 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
           const id = nextTxId();
           return portfolios ? { id: v.pid + "/" + id, srcId: id, ...v } : { id, ...v };
         })()];
-    resetForm();
+    closeForm();
     onChange(next);
   };
   const [typeChange, setTypeChange] = useState(null); // { v, orig, oldType, count } awaiting confirmation
 
   const edit = t => {
     setEditingId(t.id);
+    setFormError("");
     const str = v => (v == null ? "" : String(v)); // form fields are always strings
     setForm({
       pid: t.pid || "", date: t.date ? fmtDate(t.date) : "", ticker: t.ticker || "", action: t.action || "Buy",
@@ -299,12 +296,13 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
       splitTo: str(t.splitTo), splitFrom: str(t.splitFrom ?? 1),
     });
     setShowForm(true);
-    setTimeout(() => formRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }), 0);
   };
 
-  const del = t => {
-    if (!confirm(`Delete ${t.action} ${t.ticker} on ${fmtDate(t.date)}?`)) return;
-    if (editingId === t.id) resetForm();
+  const del = t => setPendingDel(t);
+  const confirmDel = () => {
+    const t = pendingDel;
+    setPendingDel(null);
+    if (editingId === t.id) closeForm();
     onChange(txs.filter(x => x.id !== t.id));
   };
 
@@ -327,19 +325,29 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
             Your other edits apply to this transaction only.</p>
         </ConfirmDialog>
       )}
+      {pendingDel && (
+        <ConfirmDialog title="Delete this transaction?" confirmLabel="Delete" danger
+          onCancel={() => setPendingDel(null)} onConfirm={confirmDel}>
+          <p><b>{pendingDel.action} {pendingDel.ticker}</b> on <b>{fmtDate(pendingDel.date)}</b>
+            {pendingDel.shares != null && <> · {fmtSh(pendingDel.shares)} {pendingDel.shares === 1 ? "unit" : "units"}</>}
+            {portfolios && pfName && <> · {pfName(pendingDel)}</>}</p>
+          <p>This can't be undone.</p>
+        </ConfirmDialog>
+      )}
       <button id="txAddToggle" style={{ marginBottom: 12 }} onClick={openForm}>＋ Add transaction</button>
       {showForm && (
-        <form ref={formRef} className="tx-form" style={{ display: "flex" }} onSubmit={submit}>
-          <div className="tx-form-title">
-            {editingId ? `Editing ${form.ticker} · ${form.date}` : "New transaction"}
-          </div>
+        <Modal onClose={closeForm} className="modal-wide" labelledBy="txFormTitle">
+        <form className="tx-form" onSubmit={submit}>
+          <h3 id="txFormTitle" className="tx-form-title">
+            {editingId ? `Edit ${form.ticker} · ${form.date}` : "New transaction"}
+          </h3>
           <div className="tx-form-fields">
             {portfolios && (
               <label>Portfolio<select value={form.pid} onChange={set("pid")}>
                 {portfolios.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select></label>
             )}
-            <label>Date<input type="date" value={form.date} onChange={set("date")} autoFocus /></label>
+            <label>Date<input type="date" value={form.date} onChange={set("date")} autoFocus={!editingId} /></label>
             <label>Asset type<select value={form.assetType} onChange={setType}>
               {ASSET_TYPES.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
             </select></label>
@@ -387,11 +395,13 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
             </>}
             <label>Note<input type="text" placeholder="optional" value={form.note} onChange={set("note")} /></label>
           </div>
+          {formError && <div className="tx-form-error" role="alert">{formError}</div>}
           <div className="tx-form-actions">
+            <button type="button" id="txfCancel" onClick={closeForm}>Cancel</button>
             <button type="submit" id="txfSubmit">{editingId ? "Update transaction" : "Add transaction"}</button>
-            <button type="button" id="txfCancel" onClick={() => { resetForm(); setShowForm(false); }}>Cancel</button>
           </div>
         </form>
+        </Modal>
       )}
       <div className="filters">
         {portfolios && (

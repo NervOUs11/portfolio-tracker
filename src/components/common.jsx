@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useCountUp } from "../hooks/anime.js";
+import { animate } from "animejs";
+import { useCountUp, REDUCED_MOTION } from "../hooks/anime.js";
 
 // ---------- Icons (SF-symbol-like line icons) ----------
 const Svg = ({ children, className = "sf", sw = 1.8 }) => (
@@ -218,31 +219,124 @@ export function sortRows(rows, valueOf, dir) {
   });
 }
 
-// ---------- Confirm dialog ----------
+// ---------- Modals ----------
+// Open modals, innermost last: Esc closes only the top one (e.g. a confirm over the transaction form).
+const modalStack = [];
+
+// Where the last click happened: a modal grows out of the button that opened it, and shrinks back into it.
+let lastPress = null; // { x, y, t }
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", e => {
+    const el = e.target.closest?.("button, [role=button]");
+    const r = el?.getBoundingClientRect();
+    lastPress = r ? { x: r.left + r.width / 2, y: r.top + r.height / 2, t: Date.now() } : { x: e.clientX, y: e.clientY, t: Date.now() };
+  }, true);
+}
+// Origin in the modal's own box: the pressed button if it was just now, else the screen centre (keyboard)
+function originFor(modal) {
+  modal.style.transform = "none"; // measure the unscaled box (an earlier tween may still be applied)
+  const r = modal.getBoundingClientRect();
+  modal.style.transform = "";
+  const p = lastPress && Date.now() - lastPress.t < 1000 ? lastPress : { x: innerWidth / 2, y: innerHeight / 2 };
+  return `${p.x - r.left}px ${p.y - r.top}px`;
+}
+
+const OPEN_MS = 460, CLOSE_MS = 240;
+function animateOpen(backdrop) {
+  const modal = backdrop.firstElementChild;
+  modal.style.transformOrigin = originFor(modal);
+  animate(backdrop, { opacity: { from: 0, to: 1 }, duration: 260, ease: "outQuad" });
+  animate(modal, {
+    scale: { from: 0.15, to: 1 }, opacity: { from: 0, to: 1, duration: 200, ease: "outQuad" },
+    duration: OPEN_MS, ease: "outBack(1.3)",
+  });
+}
+// The real nodes are already leaving the DOM: animate a copy out over the page, then drop it
+function animateClose(backdrop) {
+  const ghost = backdrop.cloneNode(true);
+  const src = backdrop.querySelectorAll("input, select, textarea"), dst = ghost.querySelectorAll("input, select, textarea");
+  src.forEach((el, i) => { dst[i].value = el.value; }); // clones keep attributes, not typed values
+  ghost.style.pointerEvents = "none";
+  document.body.appendChild(ghost);
+  const modal = ghost.firstElementChild;
+  modal.style.transformOrigin = "50% 50%";
+  animate(ghost, { opacity: { to: 0 }, duration: CLOSE_MS, ease: "inQuad", onComplete: () => ghost.remove() });
+  animate(modal, { scale: { from: 1, to: 0.85 }, duration: CLOSE_MS, ease: "inQuad" });
+}
+
 /**
- * Centered modal with a dimmed backdrop. Esc or a backdrop click cancels; Enter confirms.
- * Render it only while open: {pending && <ConfirmDialog … />}
+ * Centered modal with a dimmed backdrop. Esc or a backdrop click calls onClose.
+ * Render it only while open: {open && <Modal … />}
  * Portaled to <body>: animated pages carry transforms, which would trap a position:fixed overlay.
  */
-export function ConfirmDialog({ title, children, confirmLabel = "OK", cancelLabel = "Cancel", onConfirm, onCancel }) {
-  const okRef = useRef(null);
+export function Modal({ onClose, className = "", role = "dialog", labelledBy, children }) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const backdropRef = useRef(null);
+  useLayoutEffect(() => {
+    const el = backdropRef.current;
+    if (REDUCED_MOTION || !el) return;
+    animateOpen(el);
+    // Only a real unmount animates out (dev StrictMode re-runs effects with the node still in place)
+    return () => queueMicrotask(() => { if (!el.isConnected) animateClose(el); });
+  }, []);
   useEffect(() => {
-    okRef.current?.focus();
-    const onKey = e => { if (e.key === "Escape") onCancel(); };
+    const token = {};
+    modalStack.push(token);
+    const onKey = e => {
+      if (e.key === "Escape" && modalStack[modalStack.length - 1] === token) { e.stopPropagation(); closeRef.current?.(); }
+    };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      modalStack.splice(modalStack.indexOf(token), 1);
+    };
+  }, []);
   return createPortal(
-    <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onCancel(); }}>
-      <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="modalTitle">
-        <h3 id="modalTitle">{title}</h3>
-        <div className="modal-body">{children}</div>
-        <div className="modal-actions">
-          <button type="button" className="btn-secondary" onClick={onCancel}>{cancelLabel}</button>
-          <button type="button" className="btn-primary" ref={okRef} onClick={onConfirm}>{confirmLabel}</button>
-        </div>
+    <div className="modal-backdrop" ref={backdropRef} onMouseDown={e => { if (e.target === e.currentTarget) onClose?.(); }}>
+      <div className={"modal " + className} role={role} aria-modal="true" aria-labelledby={labelledBy}>
+        {children}
       </div>
     </div>,
     document.body
+  );
+}
+
+/** Confirm dialog. Enter confirms (the confirm button has focus). danger → red confirm button. */
+export function ConfirmDialog({ title, children, confirmLabel = "OK", cancelLabel = "Cancel", danger = false, onConfirm, onCancel }) {
+  const okRef = useRef(null);
+  useEffect(() => { okRef.current?.focus(); }, []);
+  return (
+    <Modal onClose={onCancel} role="alertdialog" labelledBy="modalTitle">
+      <h3 id="modalTitle">{title}</h3>
+      <div className="modal-body">{children}</div>
+      <div className="modal-actions">
+        <button type="button" className="btn-secondary" onClick={onCancel}>{cancelLabel}</button>
+        <button type="button" className={danger ? "btn-danger" : "btn-primary"} ref={okRef} onClick={onConfirm}>{confirmLabel}</button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Dark replacement for window.prompt(): one text field, Enter submits, Esc cancels. */
+export function PromptDialog({ title, label, initial = "", placeholder, confirmLabel = "OK", onSubmit, onCancel }) {
+  const [value, setValue] = useState(initial);
+  const inputRef = useRef(null);
+  useEffect(() => { inputRef.current?.focus(); inputRef.current?.select(); }, []);
+  const submit = e => { e.preventDefault(); if (value.trim()) onSubmit(value.trim()); };
+  return (
+    <Modal onClose={onCancel} labelledBy="promptTitle">
+      <form onSubmit={submit}>
+        <h3 id="promptTitle">{title}</h3>
+        <label className="modal-field">{label}
+          <input ref={inputRef} type="text" value={value} placeholder={placeholder}
+            onChange={e => setValue(e.target.value)} />
+        </label>
+        <div className="modal-actions">
+          <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
+          <button type="submit" className="btn-primary" disabled={!value.trim()}>{confirmLabel}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
