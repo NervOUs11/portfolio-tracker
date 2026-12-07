@@ -59,9 +59,10 @@ Performance tab are written in Thai.
   "Reduce motion" setting.
 
 ### Activity tab
-- **Investment heatmap** — GitHub contributions-style pixel grid of **buys** per day
-  (sells and split re-adds excluded), one pixel per day, green intensity = USD invested,
-  year selector buttons, hover tooltip with the exact amount
+- **Investment heatmap** — GitHub contributions-style pixel grid, one pixel per day: **buys green,
+  sells red**; a day with both is a green|red bar split by each side's share of the money moved.
+  Intensity = money moved that day (buys + sells); a **split** adds a purple corner dot. Year
+  selector buttons, hover tooltip with the day's buys, sells and splits
 - **Transactions table** — add/edit/delete rows; filter (ticker, asset type, action, note search);
   **click headers to sort**, **drag headers to reorder** (layout remembered). Columns:
   Date, Ticker, Type, Action, Price, Units, Total paid, Fee, Invested, Note, Actions — money columns
@@ -73,18 +74,29 @@ Performance tab are written in Thai.
   sort, drag to reorder (remembered).
 - **Cash** — the portfolio's share of the cash wallet, per currency and in total (Main: the whole
   wallet); edited on the Cash page
-- **Allocation by asset type** — Stock / ETF / Thai fund / Crypto / Cash
-- **Allocation pies** — by invested, by current price, and **by tag**, slices sorted by
-  %, with a total in the donut center. Each ticker (plus a gold **CASH** slice) is
-  toggleable via checkboxes; the tag pie normalizes the selected tags to 100%.
-- **Notes per ticker** — free-text note for each holding, saved to `data/note.json`
+- **Allocation** — one card that turns like a cube between four views: **Invested**, **Current value**,
+  **Asset type** (Stock / ETF / Thai fund / Crypto / Cash) and **Tags**. A large donut with the total in
+  the center and a legend grid below; click a legend row to hide or show it (a gold **CASH** slice is
+  included); the tag view normalizes the selected tags to 100%.
+- **Target allocation** — on Current value, Asset type and Tags, **Set targets** gives each row a
+  target % (or "Use current mix"). A thin outer ring shows the target mix and each row its drift in
+  percentage points (amber at 5pp or more). Saved per portfolio to `data/targets.json`
+- **PNG export** — the **PNG** button saves the Allocation view on screen (donut + legend) as an image
+- **Realized P/L** — a summary card plus a panel listing every sale with proceeds, cost basis and
+  P/L, filterable by year. Uses the **average cost** method (see below)
+- **Ticker detail** — click a ticker (Holdings or Watchlist) to open a drawer with its price chart
+  (3M / 1Y / all) marked with every buy, sell and split, position stats, realized P/L, note, tags
+  and its trades
+- **Watchlist** (own sidebar page) — every held ticker plus tickers you watch without owning, with live
+  price, today's move and a per-ticker note (saved on blur to `data/note.json`; the list to `data/watchlist.json`)
 - **Tags per ticker** — add/edit/delete tags inline in the Tags column (comma-separated),
   saved to `data/tag.json`; drive the "Allocation by tag" chart
 
 ### Performance tab
 - **Portfolio value over time** — line chart of your portfolio vs Net invested vs
   mirrored QQQ/VOO, with a range selector (All / YTD / 6M / 3M / specific year),
-  hover cursor + dots, and a day/month/year x-axis
+  hover cursor + dots, and a day/month/year x-axis. The **PNG** button saves the chart, with a legend
+  of the visible series and their latest values, as an image
 - **Overall returns** — MWR (money-weighted, XIRR, annualized) and TWR (time-weighted,
   cumulative + annualized), with a Thai explainer box (คำอธิบาย)
 - **Risk** — max drawdown, annualized volatility, best/worst day
@@ -107,12 +119,21 @@ Position-sizing calculator with two modes (toggle at the top):
   total only changes by the fee. If the buy exceeds your cash, it warns how much more
   you'd need.
 
+### Backup & export (sidebar)
+- **Full backup** — one `.json` file with every portfolio, transaction, the cash wallet, notes, tags,
+  watchlist and targets
+- **Restore** — replaces all data with a backup file after a confirmation; the current data is first
+  saved to `data/backups/before-restore-<time>.json`, so a restore can be undone
+- **Transactions as CSV** — the current view's transactions (Main adds a Portfolio column), with
+  headers the importer reads back and a BOM so Excel shows Thai text
+
 ### Persistence
 - Portfolio list → `data/portfolios.json`
 - Per portfolio → `data/portfolios/<id>/transactions.json`
 - Cash wallet (balances + each portfolio's share) → `data/cash_wallet.json`. On first start it is
   built from the portfolios' old `cash.json` files (added up, shares by value); those files are left as they were
-- Notes → `data/note.json` · Tags → `data/tag.json` (shared by all portfolios, keyed by ticker)
+- Notes → `data/note.json` · Tags → `data/tag.json` · Watchlist → `data/watchlist.json` (shared by all portfolios, keyed by ticker)
+- Allocation targets → `data/targets.json` (`{ <portfolio id>: { ticker, type, tag } }`)
 - Historical price series (incl. `THB=X` and fund NAVs) → cached in `data/history_cache/` for 12 hours
 - Thai fund code → id index → `data/fund-list.json` (refreshed daily)
 - UI preferences (column order & sort, pie/tag filters, chart range, sim mode,
@@ -210,7 +231,10 @@ portfolio-tracker/
 │   ├── portfolios/<id>/transactions.json
 │   ├── cash_wallet.json
 │   ├── note.json
+│   ├── watchlist.json
 │   ├── tag.json
+│   ├── targets.json
+│   ├── backups/                 # safety copies written before a restore
 │   ├── fund-list.json
 │   └── history_cache/<SYM>.json
 ├── csv/                # your CSV exports (gitignored)
@@ -231,7 +255,11 @@ The Express server ([server.js](server.js)) exposes:
 | `GET` / `POST /api/wallet` | Load / save the cash wallet (`{ balances: { THB, USD, EUR… }, shares: { <portfolio id>: % } }`; shares over 100% are refused). |
 | `GET` / `POST /api/portfolios/:id/cash` | Legacy per-portfolio cash (`{ USD, THB }`), only read once to build the wallet. |
 | `GET` / `POST /api/notes` | Load / save per-ticker notes (`data/note.json`, `{ TICKER: "note" }`). |
+| `GET` / `POST /api/watchlist` | Load / save watched tickers (`data/watchlist.json`, `[{ ticker, type }]`). |
 | `GET` / `POST /api/tags` | Load / save per-ticker tags (`data/tag.json`, `{ TICKER: "tag1, tag2" }`). |
+| `GET` / `POST /api/targets` | Load all allocation targets / save one set (`{ pid, kind: "ticker" \| "type" \| "tag", targets: { name: % } }`). |
+| `GET /api/backup` | Everything entered, as one backup object (portfolios, transactions, wallet, notes, tags, watchlist, targets). |
+| `POST /api/restore` | Replace all data with a backup object (ids validated; a copy of the current data goes to `data/backups/` first). |
 
 ## How the numbers are calculated
 
@@ -240,8 +268,11 @@ The Express server ([server.js](server.js)) exposes:
   cash are converted at today's rate. On the Performance tab each day's holding values and the
   QQQ/VOO benchmarks use that day's rate, so THB returns include the currency move.
 
-- **Invested (cost basis)** per ticker = Σ Invested of buys − Σ Invested of sells
-  (a split multiplies the units and keeps the basis)
+- **Invested (cost basis)** per ticker uses the **average cost** method: buys add their Invested; a
+  sell removes its share of the basis (`basis × units sold ÷ units held`), so the average cost per
+  unit is unchanged by a sale. A split multiplies the units and keeps the basis
+- **Realized P/L** per sale = sell proceeds (Invested of the sell row, i.e. after fee) − the average
+  cost of the units sold, converted at the trade's FX rate. Total P/L = unrealized + realized
 - **Net invested** (summary card & chart line) = Σ Buy **Total paid** − Σ **Sell
   proceeds**. Split rows move no money and are excluded. Sell proceeds are estimated as
   `price × shares` (the source sheet doesn't record actual proceeds).

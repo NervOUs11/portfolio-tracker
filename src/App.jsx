@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
 import * as api from "./lib/api.js";
-import { computeHoldings, applyLivePrices, computeSummary, fmtMoney, fmtSigned, fmtPct, plClass, loadPref, savePref } from "./lib/portfolio.js";
+import { computeHoldings, computeRealized, applyLivePrices, computeSummary, fmtMoney, fmtSigned, fmtPct, plClass, loadPref, savePref } from "./lib/portfolio.js";
 import { makeConverter, CURRENCIES, ccySym } from "./lib/assets.js";
 import { computePerformance } from "./lib/performance.js";
 import { parseCSV, detectColumns, buildTransactions } from "./lib/parse.js";
@@ -16,6 +16,9 @@ import ActivityPage from "./pages/ActivityPage.jsx";
 import HoldingsPage from "./pages/HoldingsPage.jsx";
 import PerformancePage from "./pages/PerformancePage.jsx";
 import DividendsPage from "./pages/DividendsPage.jsx";
+import WatchlistPage from "./pages/WatchlistPage.jsx";
+import TickerDrawer from "./components/TickerDrawer.jsx";
+import BackupDialog from "./components/BackupDialog.jsx";
 import SimulatePage from "./pages/SimulatePage.jsx";
 import CashPage from "./pages/CashPage.jsx";
 import { CASH_ID, EXTRA_RATE_SYMBOLS, thbRates, cashValue, scaleBalances } from "./lib/wallet.js";
@@ -55,6 +58,10 @@ export default function App() {
   const [fxSeries, setFxSeries] = useState([]);               // THB=X daily history
   const [notes, setNotes] = useState({});
   const [tags, setTags] = useState({});
+  const [targets, setTargets] = useState({}); // target allocation per portfolio id
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [detail, setDetail] = useState(null); // ticker detail drawer: { ticker, type }
+  const openTicker = useCallback((ticker, type) => setDetail({ ticker, type: type || "stock" }), []);
   const [refreshKey, setRefreshKey] = useState(0);
   const [perf, setPerf] = useState(null);                     // { status, data?, error? }
   const [tab, setTabState] = useState(() => {
@@ -90,6 +97,7 @@ export default function App() {
     api.fetchFxHistory(FX_FROM).then(setFxSeries);
     api.loadNotes().then(n => setNotes(n || {}));
     api.loadTags().then(t => setTags(t || {}));
+    api.loadTargets().then(t => setTargets(t || {}));
     api.loadWallet().then(setWallet);
   }, []);
 
@@ -128,6 +136,7 @@ export default function App() {
   const symbolsKey = baseHoldings.map(p => p.symbol).join(",");
   const holdings = useMemo(() => applyLivePrices(baseHoldings, quotes, cv), [baseHoldings, quotes, cv]);
   const summary = useMemo(() => computeSummary(txs, holdings, cv), [txs, holdings, cv]);
+  const realized = useMemo(() => computeRealized(txs, cv), [txs, cv]);
   const live = Object.keys(quotes).length > 0 && quotesAt != null;
   // Cash: Main has the whole wallet, a portfolio its share of every currency
   const rates = useMemo(() => thbRates(walletQuotes, usdthb), [walletQuotes, usdthb]);
@@ -298,7 +307,7 @@ export default function App() {
 
   return (
     <div className={"app" + (hasData ? " has-data" : "")}>
-      <Sidebar tab={tab} setTab={setTab} hasData={hasData} live={live} quotesAt={quotesAt}
+      <Sidebar onBackup={() => setBackupOpen(true)} tab={tab} setTab={setTab} hasData={hasData} live={live} quotesAt={quotesAt}
         onRefresh={refresh} onReset={isAll || isCash ? null : openImport} cashMode={isCash}
         portfolios={portfolios} activeId={activeId} onSelect={setActiveId}
         onCreate={() => setPfDialog("create")}
@@ -366,10 +375,30 @@ export default function App() {
               <div className="cards" ref={cardsRef}>
                 <Card label={summary.anyLive || !txs.length ? "Current value (live)" : "Current value (from CSV)"}
                   value={summary.curValue} format={money} />
-                <Card label="Net invested (buys − sells)" value={summary.netInvested} format={money} />
+                <Card label="Net invested (buys − sells)" value={summary.netInvested} format={money}
+                  infoTitle="Net invested · เงินลงทุนสุทธิ" info={<>
+                    <p>เงินที่<b>ควักจากกระเป๋าจริง</b>ลบด้วยเงินที่<b>ถอนกลับมา</b>จากการขาย</p>
+                    <p><b>= Σ Total paid ของทุก Buy − Σ เงินที่ได้จากทุก Sell</b></p>
+                    <p>• ฝั่งซื้อนับรวมค่าธรรมเนียม · ฝั่งขายประมาณจาก ราคา × จำนวน (ไฟล์ไม่ได้บันทึกยอดรับจริง)<br />
+                      • รายการ Split ไม่นับ เพราะไม่มีเงินเข้าออก<br />
+                      • แต่ละรายการแปลงสกุลเงินด้วยเรตของ<b>วันที่ทำรายการ</b></p>
+                    <p><b>ต่างจาก cost basis:</b> ถ้าเคยขายทำกำไร ค่านี้จะต่ำกว่าต้นทุนของที่ถืออยู่ และติดลบได้ถ้าถอนกำไรออกมามากกว่าเงินที่ใส่</p>
+                    <p>มูลค่าปัจจุบัน − Net invested = <b>กำไรรวม</b> ทั้งที่ขายแล้วและยังไม่ขาย</p>
+                  </>} />
                 <Card label="Unrealized P/L" value={summary.unreal} cls={plClass(summary.unreal)}
                   format={v => fmtSigned(v, base)}
                   delta={fmtPct(summary.unrealPct)} deltaCls={plClass(summary.unreal)} />
+                <Card label="Realized P/L" value={realized.total} cls={plClass(realized.total)}
+                  format={v => fmtSigned(v, base)}
+                  delta={`Total P/L ${fmtSigned(realized.total + summary.unreal, base)}`}
+                  deltaCls={plClass(realized.total + summary.unreal)}
+                  infoTitle="Realized P/L · กำไรที่ขายแล้ว" info={<>
+                    <p>กำไร/ขาดทุนจากส่วนที่<b>ขายไปแล้ว</b> คิดแบบ<b>ต้นทุนเฉลี่ย</b> (average cost)</p>
+                    <p><b>= เงินที่ได้จากการขาย (หักค่าธรรมเนียม) − ต้นทุนเฉลี่ย × จำนวนที่ขาย</b></p>
+                    <p>Unrealized คือส่วนที่ยังถืออยู่ · <b>Total P/L = Realized + Unrealized</b> ไม่นับซ้ำกัน
+                      เพราะต้นทุนของส่วนที่ขายถูกตัดออกจาก cost basis แล้ว</p>
+                    <p>ปันผลไม่รวมในตัวเลขนี้ · รายการขายทีละครั้งอยู่ในหน้า Holdings</p>
+                  </>} />
               </div>
 
               <div className={"tab-page" + (tab === "tab-activity" ? " active" : "")} ref={el => (pageRefs.current["tab-activity"] = el)}>
@@ -378,10 +407,14 @@ export default function App() {
               </div>
               <div className={"tab-page" + (tab === "tab-holdings" ? " active" : "")} ref={el => (pageRefs.current["tab-holdings"] = el)}>
                 <HoldingsPage active={tab === "tab-holdings"} holdings={holdings}
-                  cashBalances={cashBalances} cashShare={cashShare} rates={rates} onOpenCash={() => setActiveId(CASH_ID)} cv={cv} cashBase={cashBase} notes={notes} setNotes={setNotes} tags={tags} onTagsChange={updateTags} />
+                  cashBalances={cashBalances} cashShare={cashShare} rates={rates} onOpenCash={() => setActiveId(CASH_ID)} cv={cv} cashBase={cashBase} tags={tags} realized={realized} onOpenTicker={openTicker} onTagsChange={updateTags}
+                  targets={targets[activeId] || {}} onSaveTargets={async (kind, t) => setTargets(await api.saveTargets(activeId, kind, t))} />
               </div>
               <div className={"tab-page" + (tab === "tab-performance" ? " active" : "")} ref={el => (pageRefs.current["tab-performance"] = el)}>
                 <PerformancePage active={tab === "tab-performance"} perf={perf} />
+              </div>
+              <div className={"tab-page" + (tab === "tab-watchlist" ? " active" : "")} ref={el => (pageRefs.current["tab-watchlist"] = el)}>
+                <WatchlistPage active={tab === "tab-watchlist"} holdings={holdings} notes={notes} setNotes={setNotes} refreshKey={refreshKey} onOpenTicker={openTicker} />
               </div>
               <div className={"tab-page" + (tab === "tab-dividends" ? " active" : "")} ref={el => (pageRefs.current["tab-dividends"] = el)}>
                 <DividendsPage active={tab === "tab-dividends"} perf={perf} />
@@ -394,6 +427,14 @@ export default function App() {
           )}
         </div>
       </main>
+      {backupOpen && (
+        <BackupDialog onClose={() => setBackupOpen(false)} txs={txs} portfolios={portfolios} isAll={activeId === ALL_ID}
+          viewName={activeId === ALL_ID ? "Main" : portfolio?.name || "portfolio"} />
+      )}
+      {detail && (
+        <TickerDrawer key={detail.type + detail.ticker} ticker={detail.ticker} type={detail.type} onClose={() => setDetail(null)}
+          txs={txs} holdings={holdings} realized={realized} notes={notes} tags={tags} base={base} />
+      )}
     </div>
   );
 }

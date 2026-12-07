@@ -4,6 +4,7 @@ import { Icon, Hint } from "../components/common.jsx";
 import {
   CASH_CURRENCIES, cashSym, fmtCash, oneValue, cashValue, scaleBalances, sharesTotal,
 } from "../lib/wallet.js";
+import Select from "../components/Select.jsx";
 
 const toDraft = w => ({
   balances: Object.entries(w.balances || {}).map(([c, v]) => ({ c, v: String(v) })),
@@ -71,10 +72,8 @@ export default function CashPage({ wallet, portfolios, rates, cv, onSave }) {
               <tr>
                 <td className="left">
                   {unused.length > 0 && (
-                    <select className="cash-add" value="" onChange={e => addCcy(e.target.value)}>
-                      <option value="">＋ Add currency…</option>
-                      {unused.map(x => <option key={x.code} value={x.code}>{x.code} — {x.name}</option>)}
-                    </select>
+                    <Select className="cash-add" value="" placeholder="＋ Add currency…" onChange={addCcy}
+                      options={unused.map(x => ({ value: x.code, label: `${x.code} — ${x.name}` }))} />
                   )}
                 </td>
                 <td colSpan={2} className="ir-muted">Total</td>

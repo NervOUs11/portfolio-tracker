@@ -5,6 +5,7 @@ import { ccySym } from "../lib/assets.js";
 import { newBuyRow, newTgtRow, simulateBuys, solveTargets } from "../lib/sim.js";
 import { useAnime } from "../hooks/anime.js";
 import { Card, Hint } from "../components/common.jsx";
+import { SuggestInput } from "../components/Select.jsx";
 
 export default function SimulatePage({ active, holdings, cashBase, base }) {
   const usd = v => fmtMoney(v, base);
@@ -50,10 +51,9 @@ export default function SimulatePage({ active, holdings, cashBase, base }) {
             <button className={"sim-mode-btn" + (mode === "buy" ? " active" : "")} onClick={() => setMode("buy")}>New buy or sell</button>
             <button className={"sim-mode-btn" + (mode === "target" ? " active" : "")} onClick={() => setMode("target")}>Target weight</button>
           </div>
-          <datalist id="simTickerList">{holdings.map(p => <option key={p.ticker} value={p.ticker} />)}</datalist>
           <div ref={rowsRef}>
             {rows.map(r => (
-              <SimRow key={r.id} row={r} mode={mode} removable={rows.length > 1} sym={ccySym(base)}
+              <SimRow key={r.id} row={r} mode={mode} tickers={holdings.map(p => p.ticker)} removable={rows.length > 1} sym={ccySym(base)}
                 onChange={(f, v) => update(r.id, f, v)} onRemove={() => removeRow(r.id)} />
             ))}
           </div>
@@ -73,11 +73,11 @@ export default function SimulatePage({ active, holdings, cashBase, base }) {
   );
 }
 
-function SimRow({ row: r, mode, removable, onChange, onRemove, sym }) {
+function SimRow({ row: r, mode, removable, onChange, onRemove, sym, tickers }) {
   const input = (f, props) => <input value={r[f]} onChange={e => onChange(f, e.target.value)} {...props} />;
   return (
     <div className="sim-row">
-      <label>Ticker{input("ticker", { list: "simTickerList", type: "text", placeholder: "VOO" })}</label>
+      <label>Ticker<SuggestInput value={r.ticker} onChange={v => onChange("ticker", v)} suggestions={tickers} placeholder="VOO" /></label>
       {mode === "target" && <label>Target %{input("pct", { type: "number", step: "0.1", min: "0", max: "100", placeholder: "25" })}</label>}
       <label>Buy price{input("price", { type: "number", step: "0.01", min: "0", placeholder: "0.00" })}</label>
       {mode === "buy" && <>

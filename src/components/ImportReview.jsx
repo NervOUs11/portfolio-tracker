@@ -4,6 +4,7 @@ import { ASSET_TYPES } from "../lib/assets.js";
 import { chosenQuote, chosenTicker, applyImportChoices, mergeImport } from "../lib/importReview.js";
 import { AssetBadge } from "../pages/ActivityPage.jsx";
 import { Hint } from "./common.jsx";
+import Select from "./Select.jsx";
 
 // Switching type keeps the market valid: Thailand only where a .BK listing exists
 const withType = (r, type) => {
@@ -72,9 +73,8 @@ export default function ImportReview({ fileName, rows: initial, splits = [], txs
                   <td>{r.avgPrice != null ? r.avgPrice.toLocaleString("en-US", { maximumFractionDigits: 4 }) : "–"}
                     {r.statedCcy && <span className="ccy-badge">{r.statedCcy}</span>}</td>
                   <td className="left">
-                    <select className="ir-type" value={r.type} onChange={e => update(r.ticker, withType(r, e.target.value))}>
-                      {ASSET_TYPES.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
-                    </select>
+                    <Select className="ir-type" value={r.type} onChange={v => update(r.ticker, withType(r, v))} ariaLabel={`Asset type of ${r.ticker}`}
+                      options={ASSET_TYPES.map(a => ({ value: a.id, label: a.label }))} />
                   </td>
                   <td className="left">
                     {hasMarket ? (

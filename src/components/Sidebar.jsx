@@ -8,6 +8,7 @@ export const TABS = [
   { id: "tab-activity", label: "Activity", icon: Icon.activity, group: "Overview" },
   { id: "tab-holdings", label: "Holdings", icon: Icon.holdings, group: "Overview" },
   { id: "tab-performance", label: "Performance", icon: Icon.performance, group: "Overview" },
+  { id: "tab-watchlist", label: "Watchlist", icon: Icon.watchlist, group: "Overview" },
   { id: "tab-dividends", label: "Dividends", icon: Icon.dividends, group: "Income" },
   { id: "tab-simulate", label: "Simulate", icon: Icon.simulate, group: "Tools" },
 ];
@@ -15,7 +16,7 @@ export const TABS = [
 export const ALL_ID = "__all__"; // "Main": every portfolio combined
 
 export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefresh, onReset,
-  portfolios, activeId, onSelect, onCreate, onRename, onDelete, cashMode = false }) {
+  portfolios, activeId, onSelect, onCreate, onRename, onDelete, onBackup, cashMode = false }) {
   const navRef = useRef(null);
   const pillRef = useRef(null);
   const ref = useRef(null);
@@ -93,9 +94,15 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
             </button>];
         })}
       </nav>
+      {!hasData && onBackup && (
+        <div className="sidebar-foot">
+          <button className="side-action" onClick={onBackup}><Icon.backup /><span>Backup & export</span></button>
+        </div>
+      )}
       {hasData && (
         <div className="sidebar-foot">
           <button className="side-action" onClick={onRefresh}><Icon.refresh /><span>Refresh prices</span></button>
+          {onBackup && <button className="side-action" onClick={onBackup}><Icon.backup /><span>Backup & export</span></button>}
           {onReset && <button className="side-action" onClick={onReset}><Icon.upload /><span>Add a CSV to this portfolio</span></button>}
           <div id="priceStatus" className={live ? "pos" : ""}>
             {live

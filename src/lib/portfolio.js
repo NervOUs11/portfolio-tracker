@@ -39,32 +39,68 @@ export const investedOf = t => t.cost ?? totalPaid(t) - (t.fee || 0);
 // ---------- Portfolio math ----------
 // Every money figure of a holding is in the portfolio's base currency (cv.base): each transaction
 // is converted at its own trade-date rate, live prices at today's rate.
-export function computeHoldings(txs, cv) {
-  const h = {};
+//
+// Cost basis is the AVERAGE COST method: a buy adds its Invested (excl. fee) to the basis; a sell
+// removes average cost × units sold, and what the sale brought in beyond that is realized P/L.
+// So Unrealized (open positions) + Realized (closed parts) never count the same gain twice.
+const saleProceeds = (t, cv) => cv.tx(t, investedOf(t)); // net of the sell fee (Total received − fee)
+
+function walkPositions(txs, cv) {
+  const h = {}, sales = [];
   for (const t of txs) {
     const sym = txSymbol(t);
-    if (!h[sym]) h[sym] = { ticker: t.ticker, symbol: sym, assetType: t.assetType || null, shares: 0, cost: 0, curValue: 0, hasCur: false };
+    if (!h[sym]) h[sym] = { ticker: t.ticker, symbol: sym, assetType: t.assetType || null, shares: 0, cost: 0, curValue: 0, hasCur: false, realized: 0 };
     const p = h[sym];
     if (t.assetType && !p.assetType) p.assetType = t.assetType;
     // Split: every unit becomes splitTo/splitFrom units; cost basis and value are unchanged
     if (isRatioSplit(t)) { p.shares *= splitFactor(t); continue; }
-    const isRemove = t.action === "Sell";
     const shares = t.shares || 0;
-    const cost = cv.tx(t, investedOf(t));
-    if (isRemove) {
+    if (t.action === "Sell") {
+      const sold = Math.min(shares, Math.max(p.shares, 0)); // never remove more basis than is held
+      const frac = p.shares > 0 ? sold / p.shares : 0;
+      const basis = p.cost * frac;
+      const proceeds = saleProceeds(t, cv);
       // Remove current value proportionally to shares sold (sell rows carry no live value)
-      if (p.shares > 0) p.curValue -= p.curValue * Math.min(shares / p.shares, 1);
-      p.shares -= shares; p.cost -= cost;
+      p.curValue -= p.curValue * frac;
+      p.cost -= basis; p.shares -= shares;
+      const pl = proceeds - basis;
+      p.realized += pl;
+      sales.push({
+        id: t.id, date: t.date, ticker: t.ticker, symbol: sym, assetType: p.assetType, pid: t.pid,
+        shares, proceeds, basis, pl, plPct: basis ? pl / basis * 100 : null, oversold: shares - sold > Math.max(1e-6, shares * 1e-6),
+      });
     } else {
-      p.shares += shares; p.cost += cost;
+      p.shares += shares; p.cost += cv.tx(t, investedOf(t));
       if (t.curValue != null) { p.curValue += cv.now(t.curValue, txCcy(t)); p.hasCur = true; }
     }
   }
+  return { positions: Object.values(h), sales };
+}
+
+export function computeHoldings(txs, cv) {
   // Filter out fully sold positions (tiny float residue tolerated)
-  return Object.values(h)
+  return walkPositions(txs, cv).positions
     .map(p => { if (Math.abs(p.shares) < 1e-9) { p.shares = 0; } if (Math.abs(p.cost) < 0.005) p.cost = 0; return p; })
     .filter(p => p.shares > 0)
     .sort((a, b) => b.cost - a.cost);
+}
+
+/** Every sale with its average-cost basis and realized P/L, newest first, plus totals per year. */
+export function computeRealized(txs, cv) {
+  const { positions, sales } = walkPositions(txs, cv);
+  const byYear = {};
+  for (const s of sales) {
+    const y = s.date.getUTCFullYear();
+    const b = (byYear[y] ||= { year: y, proceeds: 0, basis: 0, pl: 0, count: 0 });
+    b.proceeds += s.proceeds; b.basis += s.basis; b.pl += s.pl; b.count++;
+  }
+  const bySymbol = Object.fromEntries(positions.map(p => [p.symbol, p.realized]));
+  return {
+    sales: sales.slice().reverse(),
+    byYear: Object.values(byYear).sort((a, b) => b.year - a.year),
+    total: sales.reduce((s, x) => s + x.pl, 0),
+    bySymbol,
+  };
 }
 
 // Returns new holding objects with live quote values applied (pure).

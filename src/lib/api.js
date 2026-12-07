@@ -90,6 +90,12 @@ export const loadWallet = () => getJSON("/api/wallet", { balances: {}, shares: {
 export const saveWallet = w => postJSON("/api/wallet", w);
 export const loadNotes = () => getJSON("/api/notes", {});
 export const saveNotes = n => postJSON("/api/notes", n);
+export const loadBackup = () => getJSON("/api/backup", null);
+export const restoreBackup = backup => sendJSON("POST", "/api/restore", backup);
+export const loadTargets =() => getJSON("/api/targets", {});
+export const saveTargets = (pid, kind, targets) => postJSON("/api/targets", { pid, kind, targets });
+export const loadWatchlist =() => getJSON("/api/watchlist", []);
+export const saveWatchlist = list => postJSON("/api/watchlist", list);
 export const loadTags = () => getJSON("/api/tags", {});
 export const saveTags = t => postJSON("/api/tags", t).catch(() => {});
 

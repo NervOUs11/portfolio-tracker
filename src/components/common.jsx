@@ -25,6 +25,11 @@ export const Icon = {
   info: () => <Svg className="ln-icon icon-info" sw={2}><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.6v.1" /></Svg>,
   book: () => <Svg className="ln-icon icon-book" sw={1.9}><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z" /><path d="M4 19V5M8 7h7" /></Svg>,
   close: () => <Svg className="ln-icon icon-close" sw={2}><path d="M6 6l12 12M18 6L6 18" /></Svg>,
+  watchlist: () => <Svg><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></Svg>,
+  download: () => <Svg className="ln-icon" sw={2}><path d="M12 4v11M7 10l5 5 5-5" /><path d="M5 19h14" /></Svg>,
+  backup: () => <Svg><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z" /><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></Svg>,
+  chevLeft:() => <Svg className="ln-icon" sw={2.2}><path d="M15 6l-6 6 6 6" /></Svg>,
+  chevRight: () => <Svg className="ln-icon" sw={2.2}><path d="M9 6l6 6-6 6" /></Svg>,
 };
 
 // ---------- Info popover: explanations live behind a small (i) button ----------
@@ -103,7 +108,7 @@ export function SectionHead({ title, info, infoTitle, children, sub }) {
 }
 
 /** Slide-over panel from the right (the long-form guide). Render only while open. */
-export function Drawer({ title, onClose, children }) {
+export function Drawer({ title, onClose, children, className = "" }) {
   useEffect(() => {
     const key = e => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", key);
@@ -111,7 +116,7 @@ export function Drawer({ title, onClose, children }) {
   }, [onClose]);
   return createPortal(
     <div className="drawer-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={title}>
+      <aside className={"drawer " + className} role="dialog" aria-modal="true" aria-label={title}>
         <div className="drawer-head">
           <h3>{title}</h3>
           <button type="button" className="drawer-close" onClick={onClose} aria-label="Close"><Icon.close /></button>

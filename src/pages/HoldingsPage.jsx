@@ -4,10 +4,10 @@ import {
   fmtUSD, fmtSh, fmtPct, fmtMoney, fmtSigned, plClass, holdingValue, COLORS, CASH_COLOR, UNTAGGED_COLOR,
   parseTags, allTags, setTagsFor, loadPref, savePref, loadColOrder,
 } from "../lib/portfolio.js";
-import * as api from "../lib/api.js";
-import { useAnime } from "../hooks/anime.js";
-import { Icon, Hint, SaveButton, useColumnDrag, sortRows } from "../components/common.jsx";
-import Donut, { PieFilter } from "../components/Donut.jsx";
+import { useAnime, REDUCED_MOTION } from "../hooks/anime.js";
+import { Icon, Hint, SectionHead, useColumnDrag, sortRows } from "../components/common.jsx";
+import Donut from "../components/Donut.jsx";
+import { exportSvgPng, today, slug } from "../lib/exportImage.js";
 import { AssetBadge } from "./ActivityPage.jsx";
 import { ASSET_TYPES, assetLabel, assetColor } from "../lib/assets.js";
 import { fmtCash, oneValue } from "../lib/wallet.js";
@@ -21,17 +21,18 @@ function useUncheckedSet(key) {
     savePref(key, [...next]);
     return next;
   });
-  return [set, toggle];
+  const clear = () => { setSet(new Set()); savePref(key, []); };
+  return [set, toggle, clear];
 }
 
-export default function HoldingsPage({ active, holdings, cashBalances, cashShare, rates, onOpenCash, cv, cashBase, notes, setNotes, tags, onTagsChange }) {
+export default function HoldingsPage({ active, holdings, cashBalances, cashShare, rates, onOpenCash, cv, cashBase, tags, onTagsChange, realized, onOpenTicker, targets, onSaveTargets }) {
   const money = v => fmtMoney(v, cv.base);
   return (
     <>
       <section>
         <h2>Holdings</h2>
         <div className="panel table-wrap">
-          <HoldingsTable holdings={holdings} tags={tags} onTagsChange={onTagsChange} active={active} base={cv.base} />
+          <HoldingsTable holdings={holdings} tags={tags} onTagsChange={onTagsChange} active={active} base={cv.base} onOpenTicker={onOpenTicker} />
           <Hint style={{ fontSize: 12, marginTop: 10 }}>
             * Price is in the asset's own currency; every other amount is in {cv.base} — past trades converted at
             their trade-date rate, current value at today's rate (1 USD = {cv.live.toFixed(2)} THB).
@@ -47,30 +48,14 @@ export default function HoldingsPage({ active, holdings, cashBalances, cashShare
       </section>
 
       <section>
-        <TickerPies holdings={holdings} cashBase={cashBase} active={active} money={money} />
+        <AllocationCube holdings={holdings} tags={tags} cashBase={cashBase} active={active} money={money}
+          targets={targets} onSaveTargets={onSaveTargets} />
       </section>
 
       <section>
-        <h2>Allocation by asset type</h2>
-        <div className="panel">
-          <TypePie holdings={holdings} cashBase={cashBase} active={active} money={money} />
-        </div>
+        <RealizedPanel realized={realized} base={cv.base} onOpenTicker={onOpenTicker} />
       </section>
 
-      <section>
-        <h2>Allocation by tag</h2>
-        <div className="panel">
-          <TagPie holdings={holdings} tags={tags} cashBase={cashBase} active={active} money={money} />
-          <Hint>
-            Only the tags you select are charted, normalized to 100% among themselves. A stock with several selected tags splits its value equally across them; stocks with no selected tag are excluded. Cash appears as its own slice.
-          </Hint>
-        </div>
-      </section>
-
-      <section>
-        <h2>Notes per ticker</h2>
-        <NotesPanel holdings={holdings} notes={notes} setNotes={setNotes} />
-      </section>
     </>
   );
 }
@@ -90,10 +75,10 @@ const HOLDING_COLS = {
 };
 const DEFAULT_COL_ORDER = ["ticker", "type", "price", "shares", "curValue", "avgCost", "cost", "pl", "plPct", "tags"];
 
-function HoldingCell({ k, p, tags, onTagsChange, base }) {
+function HoldingCell({ k, p, tags, onTagsChange, base, onOpenTicker }) {
   const pl = p.hasCur ? p.curValue - p.cost : null;
   switch (k) {
-    case "ticker": return <td className="ticker left">{p.ticker}</td>;
+    case "ticker": return <td className="ticker left"><button type="button" className="ticker-link" onClick={() => onOpenTicker?.(p.ticker, p.assetType)}>{p.ticker}</button></td>;
     case "type": return <td className="left"><AssetBadge type={p.assetType} /></td>;
     case "price": return <td>{p.live
       ? <>{fmtMoney(p.livePrice, p.quoteCcy)} <span className={plClass(p.liveChangePct)} style={{ fontSize: 11 }}>{fmtPct(p.liveChangePct)}</span></>
@@ -143,7 +128,7 @@ function TagsCell({ ticker, tags, onTagsChange }) {
   );
 }
 
-function HoldingsTable({ holdings, tags, onTagsChange, active, base }) {
+function HoldingsTable({ holdings, tags, onTagsChange, active, base, onOpenTicker }) {
   const [order, setOrderState] = useState(() => loadColOrder("holdingsColOrder", DEFAULT_COL_ORDER));
   const setOrder = o => { setOrderState(o); savePref("holdingsColOrder", o); };
   const { thProps, over, isDragging } = useColumnDrag(order, setOrder);
@@ -182,7 +167,7 @@ function HoldingsTable({ holdings, tags, onTagsChange, active, base }) {
       <tbody>
         {rows.length ? rows.map(p => (
           <tr key={p.symbol}>
-            {order.map(k => <HoldingCell key={k} k={k} p={p} tags={tags} onTagsChange={onTagsChange} base={base} />)}
+            {order.map(k => <HoldingCell key={k} k={k} p={p} tags={tags} onTagsChange={onTagsChange} base={base} onOpenTicker={onOpenTicker} />)}
           </tr>
         )) : <tr><td colSpan={order.length} className="empty">No open positions</td></tr>}
       </tbody>
@@ -220,30 +205,194 @@ function CashPanel({ balances, share, rates, cv, cashBase, onOpenCash }) {
   );
 }
 
-// ---------- Allocation by ticker (invested vs current) ----------
-function TickerPies({ holdings, cashBase, active, money }) {
-  const [unchecked, toggle] = useUncheckedSet("pieUnchecked");
-  // Cash joins the pies as a pseudo-holding (same value on both charts)
+// ---------- Allocation: one card, four views on the sides of a turning cube ----------
+const ALLOC_VIEWS = [
+  { key: "cost", label: "Invested" },
+  { key: "cur", label: "Current value" },
+  { key: "type", label: "Asset type" },
+  { key: "tag", label: "Tags" },
+];
+const mod4 = n => ((n % 4) + 4) % 4;
+
+function AllocationCube({ holdings, tags, cashBase, active, money, targets = {}, onSaveTargets }) {
+  // `turn` is unbounded so 4 → 1 keeps turning the same way; the face shown is turn mod 4
+  const [turn, setTurn] = useState(() => {
+    const i = ALLOC_VIEWS.findIndex(v => v.key === loadPref("allocView", "cost"));
+    return i < 0 ? 0 : i;
+  });
+  const face = mod4(turn);
+  const goTurn = t => { setTurn(t); savePref("allocView", ALLOC_VIEWS[mod4(t)].key); };
+  // Tabs take the shortest way round (3 → 0 is one step forward, not three back)
+  const goFace = i => { const d = mod4(i - face); goTurn(turn + (d === 3 ? -1 : d)); };
+
+  // Cube geometry follows the card: depth = half its width, height = the tallest face
+  const stageRef = useRef(null);
+  const faceRefs = useRef([]);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const measure = () => {
+      const w = stageRef.current?.offsetWidth || 0;
+      const h = Math.max(0, ...faceRefs.current.map(el => el?.scrollHeight || 0));
+      setBox(b => (b.w === w && b.h === h ? b : { w, h }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (stageRef.current) ro.observe(stageRef.current);
+    faceRefs.current.forEach(el => el && ro.observe(el));
+    return () => ro.disconnect();
+  }, []);
+
+  const swipe = useRef(null);
+  const onKeyDown = e => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); goTurn(turn + 1); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); goTurn(turn - 1); }
+  };
+
+  // Ticker views share one filter: hiding a ticker on Invested hides it on Current value too
+  const [unchecked, toggle, showAll] = useUncheckedSet("pieUnchecked");
   const items = cashBase > 0.005
     ? [...holdings, { ticker: "CASH", cost: cashBase, curValue: cashBase, hasCur: true }]
     : holdings;
-  // Stable color per ticker (full-list order), so filtering doesn't recolor slices
   const colorOf = t => t === "CASH" ? CASH_COLOR
     : COLORS[Math.max(0, items.findIndex(p => p.ticker === t)) % COLORS.length];
-  const shown = items.filter(p => !unchecked.has(p.ticker));
+  const filter = { hidden: unchecked, onToggle: toggle, onShowAll: showAll };
+
+  const faces = [
+    <Donut id="donutCost" active={active && face === 0} colorOf={colorOf} format={money} {...filter}
+      items={items.map(p => ({ name: p.ticker, value: p.cost }))} />,
+    <Donut id="donutCur" active={active && face === 1} colorOf={colorOf} format={money} {...filter}
+      targets={targets.ticker} onSaveTargets={onSaveTargets && (t => onSaveTargets("ticker", t))}
+      items={items.map(p => ({ name: p.ticker, value: holdingValue(p) }))} />,
+    <TypePie holdings={holdings} cashBase={cashBase} active={active && face === 2} money={money}
+      targets={targets.type} onSaveTargets={onSaveTargets && (t => onSaveTargets("type", t))} />,
+    <TagPie holdings={holdings} tags={tags} cashBase={cashBase} active={active && face === 3} money={money}
+      targets={targets.tag} onSaveTargets={onSaveTargets && (t => onSaveTargets("tag", t))} />,
+  ];
+
+  const half = box.w / 2;
   return (
     <>
-      <PieFilter items={items.map(p => p.ticker)} colorOf={colorOf} unchecked={unchecked} onToggle={toggle} />
-      <div className="grid-2">
-        <div className="panel">
-          <h2>Allocation by invested</h2>
-          <Donut id="donutCost" active={active} colorOf={colorOf} format={money}
-            items={shown.map(p => ({ name: p.ticker, value: p.cost }))} />
+      <SectionHead title="Allocation" infoTitle="Allocation views" info={<>
+        <p><b>Invested</b> — cost basis per ticker. <b>Current value</b> — live value per ticker. Hiding a ticker hides it on both.</p>
+        <p><b>Asset type</b> — stocks, ETFs, Thai funds, crypto and cash.</p>
+        <p><b>Targets</b> — on Current value, Asset type and Tags, press <b>Set targets</b> to give each row a target %. The thin outer ring shows the target mix and each row its drift in percentage points (amber at 5pp or more). Targets are saved per portfolio.</p>
+        <p><b>Tags</b> — only the tags you select are charted, normalized to 100% among themselves. A stock with several selected tags splits its value equally across them; stocks with no selected tag are excluded. Cash appears as its own slice.</p>
+        <p>Click a legend row to hide or show it; hover a row or slice to see its amount. Switch views with the tabs, the arrows, ← → keys, or a swipe.</p>
+      </>}>
+        <button type="button" className="png-btn" title="Download this view as PNG" aria-label="Download allocation as PNG"
+          onClick={() => {
+            const f = faceRefs.current[face];
+            const svgEl = f?.querySelector(".donut-svg");
+            if (!svgEl) return;
+            const legend = [...f.querySelectorAll(".dl-row:not(.off)")].map(r => ({
+              color: r.querySelector(".swatch").style.background,
+              label: r.querySelector(".dl-name").textContent,
+              value: `${r.querySelector(".dl-val").textContent}  ${r.querySelector(".dl-pct").textContent}`,
+            }));
+            const label = ALLOC_VIEWS[face].label;
+            exportSvgPng({ svg: svgEl, filename: `allocation-${slug(label)}-${today()}.png`, width: 760, chartWidth: 360,
+              title: "Allocation · " + label, subtitle: `${today()} · ${legend.length} item${legend.length === 1 ? "" : "s"}`, legend });
+          }}><Icon.download /> PNG</button>
+        <div className="chart-range seg-sm" role="tablist" aria-label="Allocation view">
+          {ALLOC_VIEWS.map((v, i) => (
+            <button key={v.key} type="button" role="tab" aria-selected={face === i}
+              className={"cr-btn" + (face === i ? " active" : "")} onClick={() => goFace(i)}>{v.label}</button>
+          ))}
         </div>
-        <div className="panel">
-          <h2>Allocation by current price</h2>
-          <Donut id="donutCur" active={active} colorOf={colorOf} format={money}
-            items={shown.map(p => ({ name: p.ticker, value: holdingValue(p) }))} />
+      </SectionHead>
+      <div className="cube-stage" ref={stageRef} tabIndex={0} onKeyDown={onKeyDown}
+        aria-roledescription="carousel" aria-label={"Allocation by " + ALLOC_VIEWS[face].label.toLowerCase()}
+        style={{ height: box.h ? box.h + 36 : undefined }}
+        onPointerDown={e => { if (e.pointerType !== "mouse") swipe.current = e.clientX; }}
+        onPointerUp={e => {
+          if (swipe.current == null) return;
+          const dx = e.clientX - swipe.current; swipe.current = null;
+          if (Math.abs(dx) > 50) goTurn(turn + (dx < 0 ? 1 : -1));
+        }}>
+        <div className={"cube" + (REDUCED_MOTION ? " no-motion" : "")}
+          style={{ transform: `translateZ(${-half}px)` }}>
+          {faces.map((content, i) => (
+            <div key={ALLOC_VIEWS[i].key} className={"cube-face panel" + (i === face ? " front" : "")}
+              inert={i !== face}
+              // each face turns by the same angle, which looks like the whole cube turning; the front face
+              // ends at rotateY(0) (a turned cube left 90°/270° faces un-clickable in Chrome)
+              style={{ transform: `rotateY(${(i - turn) * 90}deg) translateZ(${half}px)` }}>
+              <div ref={el => (faceRefs.current[i] = el)} className="cube-face-inner">{content}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="cube-nav">
+        <button type="button" className="cube-arrow" aria-label="Previous view" onClick={() => goTurn(turn - 1)}><Icon.chevLeft /></button>
+        <div className="cube-dots">
+          {ALLOC_VIEWS.map((v, i) => (
+            <button key={v.key} type="button" className={i === face ? "on" : ""} aria-label={v.label} onClick={() => goFace(i)} />
+          ))}
+        </div>
+        <button type="button" className="cube-arrow" aria-label="Next view" onClick={() => goTurn(turn + 1)}><Icon.chevRight /></button>
+      </div>
+    </>
+  );
+}
+
+// ---------- Realized P/L: every sale at average cost ----------
+function RealizedPanel({ realized, base, onOpenTicker }) {
+  const money = v => fmtMoney(v, base);
+  const [year, setYear] = useState("all");
+  const years = realized.byYear;
+  const yr = year === "all" ? null : years.find(y => String(y.year) === year);
+  const rows = yr ? realized.sales.filter(s => s.date.getUTCFullYear() === yr.year) : realized.sales;
+  const sum = yr || {
+    proceeds: years.reduce((s, y) => s + y.proceeds, 0), basis: years.reduce((s, y) => s + y.basis, 0),
+    pl: realized.total, count: realized.sales.length,
+  };
+  return (
+    <>
+      <SectionHead title="Realized P/L" sub={`${sum.count} sale${sum.count === 1 ? "" : "s"}`} infoTitle="Realized P/L" info={<>
+        <p>Every sale with its <b>average-cost</b> basis: the cost removed is the average cost per unit at the time × units sold.
+          Proceeds are the sale's Invested (total received − fee).</p>
+        <p>P/L = proceeds − cost basis. Amounts are converted at each trade's own date rate.</p>
+      </>}>
+        {years.length > 0 && (
+          <div className="chart-range seg-sm" role="tablist" aria-label="Year">
+            {[["all", "All"], ...years.map(y => [String(y.year), String(y.year)])].map(([k, l]) => (
+              <button key={k} type="button" role="tab" aria-selected={year === k}
+                className={"cr-btn" + (year === k ? " active" : "")} onClick={() => setYear(k)}>{l}</button>
+            ))}
+          </div>
+        )}
+      </SectionHead>
+      <div className="panel">
+        {years.length > 0 && (
+          <div className="rz-sum">
+            <div><span>Proceeds</span><b>{money(sum.proceeds)}</b></div>
+            <div><span>Cost basis</span><b>{money(sum.basis)}</b></div>
+            <div><span>Realized P/L</span><b className={plClass(sum.pl)}>{fmtSigned(sum.pl, base)}</b></div>
+            <div><span>Return on sold</span><b className={plClass(sum.pl)}>{fmtPct(sum.basis ? sum.pl / sum.basis * 100 : null)}</b></div>
+          </div>
+        )}
+        <div className="table-wrap">
+          <table className="rz-table">
+            <thead><tr>
+              <th className="left">Date</th><th className="left">Ticker</th><th>Units</th><th>Proceeds</th>
+              <th>Cost basis</th><th>P/L</th><th>P/L %</th>
+            </tr></thead>
+            <tbody>
+              {rows.length ? rows.map(s => (
+                <tr key={s.id || s.symbol + s.date.toISOString()}>
+                  <td className="left">{s.date.toISOString().slice(0, 10)}</td>
+                  <td className="left"><button type="button" className="ticker-link" onClick={() => onOpenTicker?.(s.ticker, s.assetType)}>{s.ticker}</button>
+                    {s.oversold && <span className="ir-warn" title="Sold more units than were held at the time — only the held units carry a cost basis"> ⚠</span>}</td>
+                  <td>{fmtSh(s.shares)}</td>
+                  <td>{money(s.proceeds)}</td>
+                  <td>{money(s.basis)}</td>
+                  <td className={plClass(s.pl)}>{fmtSigned(s.pl, base)}</td>
+                  <td className={plClass(s.plPct)}>{fmtPct(s.plPct)}</td>
+                </tr>
+              )) : <tr><td colSpan={7} className="empty">No sales yet</td></tr>}
+            </tbody>
+          </table>
         </div>
       </div>
     </>
@@ -251,8 +400,8 @@ function TickerPies({ holdings, cashBase, active, money }) {
 }
 
 // ---------- Allocation by tag ----------
-function TagPie({ holdings, tags, cashBase, active, money }) {
-  const [unchecked, toggle] = useUncheckedSet("tagUnchecked");
+function TagPie({ holdings, tags, cashBase, active, money, targets, onSaveTargets }) {
+  const [unchecked, toggle, showAll] = useUncheckedSet("tagUnchecked");
   const known = allTags(tags);
   const list = cashBase > 0.005 ? [...known, "Cash"] : known; // cash joins as its own tag/slice
   const colorOf = tag => tag === "Untagged" ? UNTAGGED_COLOR
@@ -273,17 +422,15 @@ function TagPie({ holdings, tags, cashBase, active, money }) {
     if (mine.length) { const share = v / mine.length; mine.forEach(t => (tagVal[t] = (tagVal[t] || 0) + share)); }
   }
   if (cashBase > 0.005 && selected.has("Cash")) tagVal.Cash = (tagVal.Cash || 0) + cashBase;
-  return (
-    <>
-      <PieFilter items={list} colorOf={colorOf} unchecked={unchecked} onToggle={toggle} />
-      <Donut id="donutTag" active={active} colorOf={colorOf} format={money}
-        items={Object.entries(tagVal).map(([name, value]) => ({ name, value }))} />
-    </>
-  );
+  // Every tag gets a legend row; a hidden tag has no value (values depend on which tags are selected)
+  return <Donut id="donutTag" active={active} colorOf={colorOf} format={money}
+    hidden={unchecked} onToggle={toggle} onShowAll={showAll} targets={targets} onSaveTargets={onSaveTargets}
+    items={list.map(name => ({ name, value: selected.has(name) ? tagVal[name] || 0 : null }))} />;
 }
 
 // ---------- Allocation by asset type (stock / ETF / Thai fund / crypto + cash) ----------
-function TypePie({ holdings, cashBase, active, money }) {
+function TypePie({ holdings, cashBase, active, money, targets, onSaveTargets }) {
+  const [unchecked, toggle, showAll] = useUncheckedSet("typeUnchecked");
   const val = {};
   for (const p of holdings) {
     const name = assetLabel(p.assetType);
@@ -293,29 +440,7 @@ function TypePie({ holdings, cashBase, active, money }) {
   const colorOf = name => name === "Cash" ? CASH_COLOR
     : assetColor(ASSET_TYPES.find(a => a.label === name)?.id);
   return <Donut id="donutType" active={active} colorOf={colorOf} format={money}
+    hidden={unchecked} onToggle={toggle} onShowAll={showAll} targets={targets} onSaveTargets={onSaveTargets}
     items={Object.entries(val).map(([name, value]) => ({ name, value }))} />;
 }
 
-// ---------- Notes per ticker ----------
-function NotesPanel({ holdings, notes, setNotes }) {
-  const [draft, setDraft] = useState(notes);
-  useEffect(() => setDraft(notes), [notes]);
-  const save = async () => {
-    const clean = {};
-    for (const p of holdings) if ((draft[p.ticker] || "").trim()) clean[p.ticker] = draft[p.ticker];
-    setNotes(clean);
-    await api.saveNotes(clean);
-  };
-  return (
-    <div className="panel">
-      {holdings.length ? holdings.map(p => (
-        <div className="note-row" key={p.ticker}>
-          <span className="ticker">{p.ticker}</span>
-          <input type="text" className="note-input" placeholder="Add a note…" value={draft[p.ticker] || ""}
-            onChange={e => setDraft(d => ({ ...d, [p.ticker]: e.target.value }))} />
-        </div>
-      )) : <div className="empty">No holdings</div>}
-      <SaveButton id="notesSave" label="Save notes" onSave={save} className="" />
-    </div>
-  );
-}

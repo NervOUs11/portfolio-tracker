@@ -7,6 +7,7 @@ import { useAnime } from "../hooks/anime.js";
 import { Icon, showTip, hideTip, useColumnDrag, sortRows, ConfirmDialog, Modal } from "../components/common.jsx";
 import TickerSearch from "../components/TickerSearch.jsx";
 import { isRatioSplit, splitFactor, fmtRatio } from "../lib/splits.js";
+import Select from "../components/Select.jsx";
 
 // portfolios: set on Main (every portfolio combined) — rows carry their portfolio as pid
 export default function ActivityPage({ active, txs, onChange, cv, holdings, portfolios = null }) {
@@ -16,7 +17,7 @@ export default function ActivityPage({ active, txs, onChange, cv, holdings, port
     <>
       <section>
         <div className="panel">
-          <h2>Investment activity (buys, {cv.base})</h2>
+          <h2>Investment activity ({cv.base})</h2>
           <Heatmap txs={txs} active={active} cv={cv} />
         </div>
       </section>
@@ -29,8 +30,34 @@ export default function ActivityPage({ active, txs, onChange, cv, holdings, port
 }
 
 // ---------- GitHub contributions-style heatmap ----------
-// A cell per day, color intensity = USD bought that day (sells excluded). One year at a time.
+// A cell per day. Buys green, sells red; a day with both is a bar split by each side's share of the
+// money moved. Intensity = money moved that day (buys + sells). A split adds a purple corner dot.
+// One year at a time.
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+const HM_ALPHA = [0, .25, .45, .7, 1];
+const HM_BUY = "48,209,88", HM_SELL = "255,69,58";
+// Cell fill: one colour for a one-sided day, a green|red bar split by share of money for a mixed day
+function cellBg(v, lvl) {
+  const a = HM_ALPHA[lvl];
+  if (!a) return undefined; // split-only day: plain cell + dot
+  const g = `rgba(${HM_BUY},${a})`, r = `rgba(${HM_SELL},${a})`;
+  if (v.buy > 0 && v.sell > 0) {
+    // Two colours in a 12px cell need some strength to read, so a mixed day is never fainter than .55
+    const m = Math.max(a, .55), g2 = `rgba(${HM_BUY},${m})`, r2 = `rgba(${HM_SELL},${m})`;
+    const p = Math.round(v.buy / (v.buy + v.sell) * 100);
+    return `linear-gradient(90deg, ${g2} ${p}%, ${r2} ${p}%)`;
+  }
+  return v.buy > 0 ? g : r;
+}
+function dayTip(v, money) {
+  if (!v) return "No activity";
+  const parts = [];
+  if (v.buy) parts.push("Bought " + money(v.buy));
+  if (v.sell) parts.push("Sold " + money(v.sell));
+  if (v.splits.length) parts.push("Split " + v.splits.join(", "));
+  return parts.join(" · ");
+}
 
 function Heatmap({ txs, active, cv }) {
   const money = v => fmtMoney(v, cv.base);
@@ -39,13 +66,17 @@ function Heatmap({ txs, active, cv }) {
 
   const { byDay, keys, max } = useMemo(() => {
     const byDay = {};
+    const day = k => (byDay[k] ||= { buy: 0, sell: 0, splits: [] });
     for (const t of txs) {
-      if (t.action !== "Buy") continue; // only real purchases — no sells, no split re-adds
-      const k = t.date.toISOString().slice(0, 10);
-      byDay[k] = (byDay[k] || 0) + cv.tx(t, investedOf(t));
+      const d = day(t.date.toISOString().slice(0, 10));
+      if (t.action === "Buy") d.buy += cv.tx(t, investedOf(t));
+      // Sell proceeds as on the Net invested card: price × units (the source has no actual proceeds)
+      else if (t.action === "Sell") d.sell += cv.tx(t, t.price != null && t.shares != null ? t.price * t.shares : (t.cost || 0));
+      else if (t.action === "Split") d.splits.push(t.ticker + (isRatioSplit(t) ? " " + fmtRatio(t) : ""));
     }
     const keys = Object.keys(byDay).sort();
-    return { byDay, keys, max: keys.length ? Math.max(...Object.values(byDay)) : 0 };
+    const max = Math.max(0, ...Object.values(byDay).map(d => d.buy + d.sell));
+    return { byDay, keys, max };
   }, [txs, cv]);
 
   const years = [];
@@ -59,16 +90,16 @@ function Heatmap({ txs, active, cv }) {
     const daysInYear = (Date.UTC(y + 1, 0, 1) - Date.UTC(y, 0, 1)) / 86400000;
     const cells = [];
     for (let i = 0; i < startDow; i++) cells.push({ blank: true, key: "b" + i });
-    let total = 0;
+    const total = { buy: 0, sell: 0, splits: 0 };
     const monthStartWeek = {};
     for (let d = 0; d < daysInYear; d++) {
       const dt = new Date(Date.UTC(y, 0, 1 + d));
       const key = dt.toISOString().slice(0, 10);
-      const v = byDay[key] || 0;
-      total += v;
+      const v = byDay[key];
+      if (v) { total.buy += v.buy; total.sell += v.sell; total.splits += v.splits.length; }
       const m = dt.getUTCMonth();
       if (monthStartWeek[m] === undefined) monthStartWeek[m] = Math.floor((d + startDow) / 7);
-      cells.push({ key, v, lvl: v ? level(v) : 0 });
+      cells.push({ key, v, lvl: v ? level(v.buy + v.sell) : 0 });
     }
     return { cells, total, monthStartWeek, weeks: Math.ceil((startDow + daysInYear) / 7) };
   }, [y, byDay, max]);
@@ -91,7 +122,10 @@ function Heatmap({ txs, active, cv }) {
         ))}
       </div>
       <div className="heatmap-year">
-        <div className="hm-head"><b>{y}</b><span>{money(grid.total)} invested</span></div>
+        <div className="hm-head"><b>{y}</b><span>
+          {money(grid.total.buy)} bought · {money(grid.total.sell)} sold
+          {grid.total.splits > 0 && <> · {grid.total.splits} split{grid.total.splits > 1 ? "s" : ""}</>}
+        </span></div>
         <div className="hm-months" style={{ gridTemplateColumns: `repeat(${grid.weeks},15px)` }}>
           {MONTHS.map((m, i) => <span key={m} style={{ gridColumnStart: grid.monthStartWeek[i] + 1 }}>{m}</span>)}
         </div>
@@ -100,15 +134,21 @@ function Heatmap({ txs, active, cv }) {
           <div className="hm-grid" onMouseLeave={hideTip}>
             {grid.cells.map(c => c.blank
               ? <span key={c.key} className="hm-cell hm-blank" />
-              : <span key={c.key} className={"hm-cell" + (c.v ? " hm-l" + c.lvl : "")}
-                  onMouseMove={e => showTip(e, (c.v ? money(c.v) + " invested" : "No purchases") + " · " + c.key)} />)}
+              : <span key={c.key} className={"hm-cell" + (c.v?.splits.length ? " hm-split" : "")}
+                  style={c.v ? { background: cellBg(c.v, c.lvl) } : undefined}
+                  onMouseMove={e => showTip(e, dayTip(c.v, money) + " · " + c.key)} />)}
           </div>
         </div>
       </div>
-      <div className="hm-legend">Less
-        <span className="hm-cell" /><span className="hm-cell hm-l1" /><span className="hm-cell hm-l2" />
-        <span className="hm-cell hm-l3" /><span className="hm-cell hm-l4" /> More
-        · brightest = {money(max)} in one day</div>
+      <div className="hm-legend">
+        <span className="hm-key"><span className="hm-cell" style={{ background: cellBg({ buy: 1, sell: 0 }, 3) }} />Buy</span>
+        <span className="hm-key"><span className="hm-cell" style={{ background: cellBg({ buy: 0, sell: 1 }, 3) }} />Sell</span>
+        <span className="hm-key"><span className="hm-cell" style={{ background: cellBg({ buy: 2, sell: 1 }, 3) }} />Both, by share</span>
+        <span className="hm-key"><span className="hm-cell hm-split" />Split</span>
+        <span className="hm-key hm-scale">Less
+          {[1, 2, 3, 4].map(l => <span key={l} className="hm-cell" style={{ background: cellBg({ buy: 1, sell: 0 }, l) }} />)}
+          More · brightest = {money(max)} in one day</span>
+      </div>
     </div>
   );
 }
@@ -344,19 +384,17 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
           </h3>
           <div className="tx-form-fields">
             {portfolios && (
-              <label>Portfolio<select value={form.pid} onChange={set("pid")}>
-                {portfolios.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select></label>
+              <label>Portfolio<Select value={form.pid} onChange={v => setForm(f => ({ ...f, pid: v }))}
+                options={portfolios.map(p => ({ value: p.id, label: p.name }))} /></label>
             )}
             <label>Date<input type="date" value={form.date} onChange={set("date")} autoFocus={!editingId} /></label>
-            <label>Asset type<select value={form.assetType} onChange={setType}>
-              {ASSET_TYPES.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
-            </select></label>
+            <label>Asset type<Select value={form.assetType} onChange={v => setType({ target: { value: v } })}
+              options={ASSET_TYPES.map(a => ({ value: a.id, label: a.label }))} /></label>
             <label>{form.assetType === "fund" ? "Fund code" : "Ticker"}
               <TickerSearch value={form.ticker} type={form.assetType} known={knownTickers}
                 placeholder={"Search " + (ASSET_TYPES.find(a => a.id === form.assetType)?.placeholder || "")}
                 onChange={v => setForm(f => ({ ...f, ticker: v }))} /></label>
-            <label>Action<select value={form.action} onChange={set("action")}><option>Buy</option><option>Sell</option><option>Split</option></select></label>
+            <label>Action<Select value={form.action} onChange={v => set("action")({ target: { value: v } })} options={["Buy", "Sell", "Split"]} /></label>
             {isSplit ? (
               <div className="units-field">
                 <label>Split ratio (new : old)
@@ -370,9 +408,8 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
                 )}
               </div>
             ) : <>
-            <label>Paid in<select value={form.currency} onChange={set("currency")}>
-              {CURRENCIES.map(c => <option key={c} value={c}>{ccySym(c)} {c}</option>)}
-            </select></label>
+            <label>Paid in<Select value={form.currency} onChange={v => set("currency")({ target: { value: v } })}
+              options={CURRENCIES.map(c => ({ value: c, label: `${ccySym(c)} ${c}` }))} /></label>
             <label>Price ({sym}){form.assetType === "fund" ? " / NAV" : ""}<input type="number" step="any" min="0" placeholder="0.00" value={form.price} onChange={set("price")} /></label>
             <div className="units-field">
               <label>{form.assetType === "stock" || form.assetType === "etf" ? "Shares" : "Units"}
@@ -406,23 +443,15 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
       )}
       <div className="filters">
         {portfolios && (
-          <select value={filter.pid} onChange={e => setFilter(f => ({ ...f, pid: e.target.value }))}>
-            <option value="">All portfolios</option>
-            {portfolios.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+          <Select value={filter.pid} onChange={v => setFilter(f => ({ ...f, pid: v }))} ariaLabel="Portfolio"
+            options={[{ value: "", label: "All portfolios" }, ...portfolios.map(p => ({ value: p.id, label: p.name }))]} />
         )}
-        <select value={filter.ticker} onChange={e => setFilter(f => ({ ...f, ticker: e.target.value }))}>
-          <option value="">All tickers</option>
-          {tickers.map(t => <option key={t}>{t}</option>)}
-        </select>
-        <select value={filter.type} onChange={e => setFilter(f => ({ ...f, type: e.target.value }))}>
-          <option value="">All asset types</option>
-          {ASSET_TYPES.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
-        </select>
-        <select value={filter.action} onChange={e => setFilter(f => ({ ...f, action: e.target.value }))}>
-          <option value="">All actions</option>
-          {actions.map(a => <option key={a}>{a}</option>)}
-        </select>
+        <Select value={filter.ticker} onChange={v => setFilter(f => ({ ...f, ticker: v }))} ariaLabel="Ticker"
+          options={[{ value: "", label: "All tickers" }, ...tickers]} />
+        <Select value={filter.type} onChange={v => setFilter(f => ({ ...f, type: v }))} ariaLabel="Asset type"
+          options={[{ value: "", label: "All asset types" }, ...ASSET_TYPES.map(a => ({ value: a.id, label: a.label }))]} />
+        <Select value={filter.action} onChange={v => setFilter(f => ({ ...f, action: v }))} ariaLabel="Action"
+          options={[{ value: "", label: "All actions" }, ...actions]} />
         <input type="text" placeholder="Search notes, tickers…" value={filter.text}
           onChange={e => setFilter(f => ({ ...f, text: e.target.value }))} />
       </div>
