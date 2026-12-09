@@ -11,6 +11,7 @@ export const TABS = [
   { id: "tab-risk", label: "Risk", icon: Icon.risk, group: "Overview" },
   { id: "tab-watchlist", label: "Watchlist", icon: Icon.watchlist, group: "Overview" },
   { id: "tab-dividends", label: "Dividends", icon: Icon.dividends, group: "Income" },
+  { id: "tab-goals", label: "Goals", icon: Icon.goal, group: "Tools" },
   { id: "tab-simulate", label: "Simulate", icon: Icon.simulate, group: "Tools" },
 ];
 

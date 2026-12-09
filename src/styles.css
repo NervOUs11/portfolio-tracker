@@ -400,7 +400,9 @@ tbody tr:hover { background: rgba(255,255,255,.035); }
 .sec-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .sec-title h2 { margin-bottom: 0; }
 .sec-sub { font-size: 12.5px; color: var(--faint); margin-left: 4px; }
+.sec-tools { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
 .sec-tools .chart-range { margin-bottom: 0; }
+.sec-tools .png-btn { margin-left: 0; }
 .seg-sm .cr-btn { padding: 4px 11px; font-size: 12.5px; }
 
 /* Hero chart panel */
@@ -959,3 +961,53 @@ table tfoot td { border-top: 1px solid var(--border); padding-top: 10px; }
 .risk-opt { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
 .risk-opt input { width: 70px; padding: 4px 8px; font-size: 13px; }
 .risk-mine { font-weight: 600; }
+
+/* ============ Goals page ============ */
+.goal-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.goal-chip {
+  border: none; cursor: pointer; color: var(--text); background: var(--fill);
+  padding: 6px 14px; border-radius: 980px; font-size: 13px; font-weight: 500; transition: background .15s;
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.goal-chip:hover { background: var(--fill-hover); }
+.goal-chip.active { background: var(--accent); color: #fff; }
+.goal-add { margin: 0 0 0 6px; }
+.goal-form { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
+.goal-form label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.goal-form input {
+  background: var(--fill); color: var(--text); border: 1px solid transparent; border-radius: var(--radius-sm);
+  padding: 7px 10px; font-size: 13.5px; outline: none; font-family: inherit; width: 140px;
+  transition: border-color .15s, box-shadow .15s;
+}
+.goal-form input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(10,132,255,.3); }
+.goal-form .goal-name input { width: 200px; }
+.goal-form input[type="month"] { width: 160px; color-scheme: dark; }
+.goal-ccy-field, .goal-unit { display: inline-flex; align-items: center; gap: 8px; }
+.goal-ccy-field .sim-modes { margin-bottom: 0; }
+.goal-ccy-field .sim-mode-btn { padding: 4px 10px; font-size: 12.5px; }
+.goal-unit input { width: 80px; }
+.goal-unit span { font-size: 12.5px; color: var(--muted); font-weight: 400; }
+.goal-form .goal-check { flex-direction: row; align-items: center; gap: 7px; padding-bottom: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+.goal-form .goal-check input { width: auto; accent-color: var(--accent); }
+.goal-del { margin-left: auto; }
+.link-btn { background: none; border: none; color: var(--accent); cursor: pointer; font: inherit; font-weight: 600; padding: 0; }
+.link-btn:hover { color: var(--accent-hover); text-decoration: underline; }
+.btn-primary {
+  background: var(--accent); color: #fff; border: none; border-radius: 980px;
+  padding: 8px 18px; font-size: 13px; font-weight: 500; cursor: pointer; font-family: inherit;
+}
+.btn-primary:hover { background: var(--accent-hover); }
+.goal-empty { text-align: center; padding: 40px 24px; }
+.goal-empty-title { font-size: 17px; font-weight: 600; margin-bottom: 8px; }
+.goal-empty p { color: var(--muted); max-width: 460px; margin: 0 auto 18px; }
+.goal-progress { margin-bottom: 12px; }
+.goal-prog-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--muted); margin-bottom: 10px; }
+.goal-prog-top b { color: var(--text); font-size: 20px; font-weight: 600; }
+.goal-prog-top > span:last-child { font-size: 18px; font-weight: 600; color: var(--text); }
+.goal-prog-top > span.pos { color: var(--green); }
+.goal-bar { position: relative; height: 12px; border-radius: 980px; background: var(--fill); overflow: hidden; }
+.goal-bar-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 980px; transition: width .5s ease; }
+.goal-bar-proj { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, rgba(255,69,58,.45) 0 6px, rgba(255,69,58,.25) 6px 12px); transition: left .5s ease, width .5s ease; }
+.goal-bar-proj.ok { background: repeating-linear-gradient(45deg, rgba(48,209,88,.5) 0 6px, rgba(48,209,88,.28) 6px 12px); }
+.goal-prog-note { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.goal-cards { margin-top: 0; }

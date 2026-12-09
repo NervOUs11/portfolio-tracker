@@ -21,6 +21,7 @@ import WatchlistPage from "./pages/WatchlistPage.jsx";
 import TickerDrawer from "./components/TickerDrawer.jsx";
 import BackupDialog from "./components/BackupDialog.jsx";
 import SimulatePage from "./pages/SimulatePage.jsx";
+import GoalsPage from "./pages/GoalsPage.jsx";
 import CashPage from "./pages/CashPage.jsx";
 import { CASH_ID, EXTRA_RATE_SYMBOLS, thbRates, cashValue, scaleBalances } from "./lib/wallet.js";
 
@@ -28,6 +29,7 @@ const FX_FROM = "2010-01-01"; // one THB=X history fetch covers every trade date
 
 // "Main" is not a stored portfolio: it is every portfolio combined. Its rows carry the portfolio
 // they belong to (pid) and their id there (srcId); edits are written back to that portfolio.
+const EMPTY = [];
 const fromAll = ({ pid, srcId, id, ...t }) => ({ ...t, id: srcId });
 
 export default function App() {
@@ -60,6 +62,7 @@ export default function App() {
   const [notes, setNotes] = useState({});
   const [tags, setTags] = useState({});
   const [targets, setTargets] = useState({}); // target allocation per portfolio id
+  const [goals, setGoals] = useState({});     // goals per portfolio id
   const [backupOpen, setBackupOpen] = useState(false);
   const [detail, setDetail] = useState(null); // ticker detail drawer: { ticker, type }
   const openTicker = useCallback((ticker, type) => setDetail({ ticker, type: type || "stock" }), []);
@@ -99,6 +102,7 @@ export default function App() {
     api.loadNotes().then(n => setNotes(n || {}));
     api.loadTags().then(t => setTags(t || {}));
     api.loadTargets().then(t => setTargets(t || {}));
+    api.loadGoals().then(g => setGoals(g || {}));
     api.loadWallet().then(setWallet);
   }, []);
 
@@ -173,7 +177,7 @@ export default function App() {
   // The request keeps running if you leave the page; only a newer request (new data, another
   // base currency or "Refresh prices") supersedes it. A failed request is retried on the next visit.
   useEffect(() => {
-    if (!["tab-performance", "tab-risk", "tab-dividends"].includes(tab)) return; // risk & dividends come from the same history
+    if (!["tab-performance", "tab-risk", "tab-dividends", "tab-goals"].includes(tab)) return; // risk, dividends & the goals' CAGR come from the same history
     if (!txs.length) { perfReq.current = null; setPerf({ status: "empty" }); return; }
     const cur = perfReq.current;
     if (cur && cur.txs === txs && cur.rk === refreshKey && cur.base === base && !cur.failed) return;
@@ -244,6 +248,10 @@ export default function App() {
   const refresh = () => { setRefreshKey(k => k + 1); fetchFx(); };
 
   const updateTags = useCallback(next => { setTags(next); api.saveTags(next); }, []);
+  const saveGoals = useCallback(next => {
+    setGoals(g => ({ ...g, [activeId]: next }));
+    api.saveGoals(activeId, next).catch(() => {});
+  }, [activeId]);
 
   // Which portfolio dialog is open: "create" | "rename" | "delete" | null
   const [pfDialog, setPfDialog] = useState(null);
@@ -379,8 +387,9 @@ export default function App() {
                 <Card label="Net invested (buys − sells)" value={summary.netInvested} format={money}
                   infoTitle="Net invested · เงินลงทุนสุทธิ" info={<>
                     <p>เงินที่<b>ควักจากกระเป๋าจริง</b>ลบด้วยเงินที่<b>ถอนกลับมา</b>จากการขาย</p>
-                    <p><b>= Σ Total paid ของทุก Buy − Σ เงินที่ได้จากทุก Sell</b></p>
-                    <p>• ฝั่งซื้อนับรวมค่าธรรมเนียม · ฝั่งขายประมาณจาก ราคา × จำนวน (ไฟล์ไม่ได้บันทึกยอดรับจริง)<br />
+                    <p><b>= Σ Total paid ของทุก Buy − Σ Net proceeds ของทุก Sell</b></p>
+                    <p>• ทั้งสองฝั่งนับค่าธรรมเนียม: ซื้อ = เงินที่จ่ายรวมค่าธรรมเนียม · ขาย = เงินที่ได้รับ<b>หลังหักค่าธรรมเนียม</b><br />
+                      • ถ้ารายการขายไม่มี Net proceeds ใช้ Total received − fee หรือ ราคา × จำนวน − fee<br />
                       • รายการ Split ไม่นับ เพราะไม่มีเงินเข้าออก<br />
                       • แต่ละรายการแปลงสกุลเงินด้วยเรตของ<b>วันที่ทำรายการ</b></p>
                     <p><b>ต่างจาก cost basis:</b> ถ้าเคยขายทำกำไร ค่านี้จะต่ำกว่าต้นทุนของที่ถืออยู่ และติดลบได้ถ้าถอนกำไรออกมามากกว่าเงินที่ใส่</p>
@@ -425,6 +434,10 @@ export default function App() {
               </div>
               <div className={"tab-page" + (tab === "tab-simulate" ? " active" : "")} ref={el => (pageRefs.current["tab-simulate"] = el)}>
                 <SimulatePage active={tab === "tab-simulate"} holdings={holdings} cashBase={cashBase} base={base} />
+              </div>
+              <div className={"tab-page" + (tab === "tab-goals" ? " active" : "")} ref={el => (pageRefs.current["tab-goals"] = el)}>
+                <GoalsPage active={tab === "tab-goals"} pid={activeId} goals={goals[activeId] || EMPTY} onSave={saveGoals}
+                  curValue={summary.curValue} cashBase={cashBase} base={base} cv={cv} txs={txs} perf={perf} />
               </div>
               </>}
             </>

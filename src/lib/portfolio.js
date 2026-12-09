@@ -35,6 +35,9 @@ export const totalPaid = t => t.action === "Split" ? (t.amount ?? t.cost ?? 0) :
   t.amount ?? (t.assetType === "fund" ? pxu(t) : null) ?? (t.cost != null ? t.cost + (t.fee || 0) : null) ?? pxu(t) ?? 0;
 // Invested (cost basis): the saved cost; else total paid − fee
 export const investedOf = t => t.cost ?? totalPaid(t) - (t.fee || 0);
+// Money a sale brought back, net of its fee: the saved Net proceeds; else Total received − fee;
+// else price × units − fee. The same figure Realized P/L uses, so Net invested and P/L agree.
+export const netProceeds = t => investedOf(t);
 
 // ---------- Portfolio math ----------
 // Every money figure of a holding is in the portfolio's base currency (cv.base): each transaction
@@ -43,7 +46,7 @@ export const investedOf = t => t.cost ?? totalPaid(t) - (t.fee || 0);
 // Cost basis is the AVERAGE COST method: a buy adds its Invested (excl. fee) to the basis; a sell
 // removes average cost × units sold, and what the sale brought in beyond that is realized P/L.
 // So Unrealized (open positions) + Realized (closed parts) never count the same gain twice.
-const saleProceeds = (t, cv) => cv.tx(t, investedOf(t)); // net of the sell fee (Total received − fee)
+const saleProceeds = (t, cv) => cv.tx(t, netProceeds(t));
 
 function walkPositions(txs, cv) {
   const h = {}, sales = [];
@@ -119,13 +122,13 @@ export function applyLivePrices(holdings, quotes, cv) {
   });
 }
 
-// Net invested = buy Total paid − sell proceeds. Split rows move no money and are excluded.
+// Net invested = buy Total paid − sell Net proceeds (both count the fee). Split rows move no money and are excluded.
 // (Old Sell + Split pairs are converted to one ratio Split row when loaded / imported.)
 export function computeSummary(txs, holdings, cv) {
   const netInvested = txs.reduce((s, t) => {
     if (t.action === "Split") return s;
     if (t.action === "Sell") {
-      return s - cv.tx(t, (t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0));
+      return s - cv.tx(t, netProceeds(t));
     }
     return s + cv.tx(t, totalPaid(t));
   }, 0);

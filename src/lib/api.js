@@ -94,6 +94,8 @@ export const loadBackup = () => getJSON("/api/backup", null);
 export const restoreBackup = backup => sendJSON("POST", "/api/restore", backup);
 export const loadTargets =() => getJSON("/api/targets", {});
 export const saveTargets = (pid, kind, targets) => postJSON("/api/targets", { pid, kind, targets });
+export const loadGoals = () => getJSON("/api/goals", {});
+export const saveGoals = (pid, goals) => postJSON("/api/goals", { pid, goals });
 export const loadWatchlist =() => getJSON("/api/watchlist", []);
 export const saveWatchlist = list => postJSON("/api/watchlist", list);
 export const loadTags = () => getJSON("/api/tags", {});

@@ -580,6 +580,33 @@ app.post("/api/targets", (req, res) => {
   res.json(all);
 });
 
+// ---- Goals in data/goals.json — per portfolio (Main = "__all__") ----
+// { <portfolio id>: [{ id, name, target, currency, date: "YYYY-MM", monthly, ret, includeCash }, …], … }
+const GOAL_FILE = path.join(DATA_DIR, "goals.json");
+const num = (v, d = 0) => (isFinite(+v) ? +v : d);
+const cleanGoal = g => ({
+  id: String(g?.id || "").slice(0, 40) || "g" + Date.now().toString(36),
+  name: String(g?.name || "Goal").trim().slice(0, 80) || "Goal",
+  target: Math.max(0, num(g?.target)),
+  currency: CURRENCIES.includes(g?.currency) ? g.currency : "USD",
+  date: /^\d{4}-\d{2}$/.test(g?.date || "") ? g.date : "",
+  monthly: Math.max(0, num(g?.monthly)),
+  ret: Math.max(-50, Math.min(100, num(g?.ret, 7))),
+  includeCash: g?.includeCash !== false,
+});
+
+app.get("/api/goals", (req, res) => res.json(readJSON(GOAL_FILE, {})));
+
+app.post("/api/goals", (req, res) => {
+  const pid = String(req.body?.pid || "").trim();
+  if (!pid || !Array.isArray(req.body?.goals)) return res.status(400).json({ error: "pid and goals required" });
+  const all = readJSON(GOAL_FILE, {});
+  const goals = req.body.goals.slice(0, 50).map(cleanGoal);
+  if (goals.length) all[pid] = goals; else delete all[pid];
+  writeJSON(GOAL_FILE, all);
+  res.json(all);
+});
+
 // ---- Backup / restore: everything the user entered, in one JSON file ----
 // Price caches and the fund list are left out (they're re-fetched). Restore replaces the current
 // data, after saving a copy of it to data/backups/before-restore-<time>.json.
@@ -601,6 +628,7 @@ function collectBackup() {
     index, portfolios,
     wallet: readJSON(WALLET_FILE, null), notes: readJSON(NOTE_FILE, {}), tags: readJSON(TAG_FILE, {}),
     watchlist: readJSON(WATCH_FILE, []), targets: readJSON(TARGET_FILE, {}),
+    goals: readJSON(GOAL_FILE, {}),
   };
 }
 
@@ -646,6 +674,7 @@ app.post("/api/restore", express.json({ limit: "50mb" }), (req, res) => {
   writeJSON(TAG_FILE, b.tags && typeof b.tags === "object" ? b.tags : {});
   writeJSON(WATCH_FILE, Array.isArray(b.watchlist) ? b.watchlist : []);
   writeJSON(TARGET_FILE, b.targets && typeof b.targets === "object" ? b.targets : {});
+  writeJSON(GOAL_FILE, b.goals && typeof b.goals === "object" ? b.goals : {});
   res.json({ ok: true, portfolios: ids.length, safetyCopy: `data/backups/before-restore-${stamp}.json` });
 });
 

@@ -1,7 +1,7 @@
 // ---------- Performance (yearly TWR, MWR/XIRR, benchmark what-if) ----------
 import { fetchHistory } from "./api.js";
 import { txSymbol, makeConverter } from "./assets.js";
-import { totalPaid } from "./portfolio.js";
+import { totalPaid, netProceeds } from "./portfolio.js";
 import { isRatioSplit, splitFactor } from "./splits.js";
 
 const FX = "THB=X"; // THB per USD
@@ -86,15 +86,11 @@ export async function computePerformance(txs, base = "USD") {
     const idx = rollIdx(t.date.toISOString().slice(0, 10));
     if (isRatioSplit(t)) continue; // no money moves, and units are already on today's basis
     const isSell = t.action === "Sell";
-    // money out of pocket for buys; sale proceeds for sells (price × shares ≈ actual proceeds)
-    const flow = cv.tx(t, isSell
-      ? -((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0))
-      : totalPaid(t));
+    // money out of pocket for buys; money back for sells (net proceeds, after the fee)
+    const flow = cv.tx(t, isSell ? -netProceeds(t) : totalPaid(t));
     flowByIdx.set(idx, (flowByIdx.get(idx) || 0) + flow);
-    // "Net invested" chart line = buy Total paid − sell proceeds (Split rows excluded)
-    const ni = cv.tx(t, isSell
-      ? -((t.price != null && t.shares != null) ? t.price * t.shares : (t.cost || 0))
-      : t.action === "Split" ? 0 : totalPaid(t));
+    // "Net invested" chart line = buy Total paid − sell Net proceeds (Split rows excluded)
+    const ni = cv.tx(t, isSell ? -netProceeds(t) : t.action === "Split" ? 0 : totalPaid(t));
     totalPaidByIdx.set(idx, (totalPaidByIdx.get(idx) || 0) + ni);
     const dm = deltaByIdx.get(idx) || new Map();
     const sym = txSymbol(t);
