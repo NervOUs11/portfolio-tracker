@@ -273,15 +273,16 @@ The Express server ([server.js](server.js)) exposes:
   unit is unchanged by a sale. A split multiplies the units and keeps the basis
 - **Realized P/L** per sale = sell proceeds (Invested of the sell row, i.e. after fee) − the average
   cost of the units sold, converted at the trade's FX rate. Total P/L = unrealized + realized
-- **Net invested** (summary card & chart line) = Σ Buy **Total paid** − Σ **Sell
-  proceeds**. Split rows move no money and are excluded. Sell proceeds are estimated as
-  `price × shares` (the source sheet doesn't record actual proceeds).
+- **Net invested** (summary card & chart line) = Σ Buy **Total paid** − Σ Sell **Net
+  proceeds** (Total received − fee), so both sides count the fee: Current value − Net invested is
+  the profit after every fee (Total P/L leaves out buy fees, which aren't in the cost basis). Split rows move no money and are excluded. A sell row without Net
+  proceeds falls back to Total received − fee, then `price × shares` − fee.
 - **Current value** = live price × shares held
 - **Unrealized P/L** = current value − invested (open positions only; realized gains
   from past sells are not included)
 - **TWR** = daily-linked growth factors `V_t / (V_{t-1} + flow_t)` over every trading
   day since the first purchase; yearly figures link only that year's days
-- **MWR** = XIRR over dated cash flows (buys negative, sell proceeds positive, today's
+- **MWR** = XIRR over dated cash flows (buys negative, sell net proceeds positive, today's
   portfolio value terminal), solved by bisection
 - **Benchmarks** mirror every cash flow into QQQ/VOO at that day's adjusted close —
   all sells included — so the QQQ/VOO comparison stays a fair like-for-like
@@ -294,7 +295,7 @@ The Express server ([server.js](server.js)) exposes:
   only shrinks by the fee (or grows by any shortfall you'd have to add). Target-weight
   mode solves the required buy by bisection.
 
-**Approximations:** sell proceeds are estimated as `price × shares`. Yahoo's history is
+**Approximations:** a sell row with no Total received or Net proceeds uses `price × shares` − fee. Yahoo's history is
 retroactively split-adjusted, so the Performance tab counts units on today's post-split basis
 (each trade's units × every later split ratio). Weekend trades roll to the next trading session, and the
 Performance timeline follows US market days (crypto weekend moves show up on the next session).

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
-import { fmtSh, unitDecimals, fmtDate, fmtMoney, totalPaid, investedOf, loadPref, savePref, loadColOrder } from "../lib/portfolio.js";
+import { fmtSh, unitDecimals, fmtDate, fmtMoney, totalPaid, investedOf, netProceeds, loadPref, savePref, loadColOrder } from "../lib/portfolio.js";
 import { ASSET_TYPES, CURRENCIES, assetLabel, assetColor, txCcy, txSymbol, ccySym, normCryptoTx } from "../lib/assets.js";
 import { parseDate, nextTxId } from "../lib/parse.js";
 import { useAnime } from "../hooks/anime.js";
@@ -70,8 +70,8 @@ function Heatmap({ txs, active, cv }) {
     for (const t of txs) {
       const d = day(t.date.toISOString().slice(0, 10));
       if (t.action === "Buy") d.buy += cv.tx(t, investedOf(t));
-      // Sell proceeds as on the Net invested card: price × units (the source has no actual proceeds)
-      else if (t.action === "Sell") d.sell += cv.tx(t, t.price != null && t.shares != null ? t.price * t.shares : (t.cost || 0));
+      // Sell: net proceeds, as on the Net invested card
+      else if (t.action === "Sell") d.sell += cv.tx(t, netProceeds(t));
       else if (t.action === "Split") d.splits.push(t.ticker + (isRatioSplit(t) ? " " + fmtRatio(t) : ""));
     }
     const keys = Object.keys(byDay).sort();
@@ -165,11 +165,11 @@ const TX_COLS = {
   price:  { label: "Price", cell: t => <td>{isRatioSplit(t) ? "–" : m(t, t.price)}</td> },
   shares: { label: "Units", sortVal: t => (isRatioSplit(t) ? null : t.shares),
     cell: (t, x) => <td>{isRatioSplit(t) ? <span className="split-ratio">{fmtRatio(t)} split</span> : fmtSh(t.shares, x.typeOf(t))}</td> },
-  amount: { label: "Total paid", sortVal: t => (isRatioSplit(t) ? null : t.action === "Sell" ? t.amount : totalPaid(t)),
+  amount: { label: { Buy: "Total paid", Sell: "Total received", mixed: "Paid / received" }, sortVal: t => (isRatioSplit(t) ? null : t.action === "Sell" ? t.amount : totalPaid(t)),
     cell: t => isRatioSplit(t) ? <td>–</td>
       : <td>{m(t, t.action === "Sell" ? t.amount : totalPaid(t))}<span className="ccy-badge">{txCcy(t)}</span></td> },
   fee:    { label: "Fee", cell: t => <td>{m(t, t.fee)}</td> },
-  cost:   { label: "Invested", sortVal: t => (isRatioSplit(t) ? null : t.action === "Sell" ? t.cost : investedOf(t)),
+  cost:   { label: { Buy: "Invested", Sell: "Net proceeds", mixed: "Invested / proceeds" }, sortVal: t => (isRatioSplit(t) ? null : t.action === "Sell" ? t.cost : investedOf(t)),
     cell: t => <td>{isRatioSplit(t) ? "–" : m(t, t.action === "Sell" ? t.cost : investedOf(t))}</td> },
   note:   { label: "Note", left: true, cell: t => <td className="note left">{t.note || ""}</td> },
 };
@@ -248,6 +248,7 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
   // Thai fund: total paid is NAV × units (the front-end fee is already inside the NAV)
   const isFund = form.assetType === "fund";
   const isSplit = form.action === "Split";
+  const isSell = form.action === "Sell";
   const fundTotal = form.price.trim() !== "" && form.shares.trim() !== ""
     ? (parseFloat(form.price) * parseFloat(form.shares)).toFixed(2) : "";
   const amountVal = isFund ? fundTotal : form.amount;
@@ -424,10 +425,10 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
               )}
             </div>
             {isFund
-              ? <label>Total paid ({sym}) = NAV × units<input type="number" placeholder="auto" readOnly value={fundTotal} /></label>
-              : <label>Total paid ({sym})<input type="number" step="any" min="0" placeholder="0.00" value={form.amount} onChange={set("amount")} /></label>}
+              ? <label>{isSell ? "Total received" : "Total paid"} ({sym}) = NAV × units<input type="number" placeholder="auto" readOnly value={fundTotal} /></label>
+              : <label>{isSell ? "Total received" : "Total paid"} ({sym})<input type="number" step="any" min="0" placeholder="0.00" value={form.amount} onChange={set("amount")} /></label>}
             <label>Fee ({sym})<input type="number" step="any" min="0" value={form.fee} onChange={set("fee")} /></label>
-            <label>Invested (= total paid − fee)<input type="number" placeholder="auto" readOnly value={costVal} /></label>
+            <label title={isSell ? "Net proceeds = total received − fee" : undefined}>{isSell ? "Net proceeds (− fee)" : "Invested (= total paid − fee)"}<input type="number" placeholder="auto" readOnly value={costVal} /></label>
             <label title="Exchange rate used to convert this trade into the other currency. Leave empty to use that day's market rate.">
               FX rate (THB per USD)<input type="number" step="any" min="0" placeholder={"auto " + autoFx.toFixed(2)} value={form.fx} onChange={set("fx")} /></label>
             </>}
@@ -463,7 +464,7 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
                 <th key={k} {...thProps(k)} onClick={() => clickHeader(k)}
                   className={(TX_COLS[k].left ? "left" : "") + (over === k ? " drag-over" : "")}
                   title="Click to sort · drag to reorder">
-                  {TX_COLS[k].label}{sort.k === k && (sort.dir === 1 ? <Icon.sortUp /> : <Icon.sortDown />)}
+                  {colLabel(k, filter.action)}{sort.k === k && (sort.dir === 1 ? <Icon.sortUp /> : <Icon.sortDown />)}
                 </th>
               ))}
               <th className="tx-actions-h left">Actions</th>
@@ -487,3 +488,10 @@ function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
 }
 
 const TxCell = ({ col, t, x }) => TX_COLS[col].cell(t, x);
+
+// Money columns mean different things on a buy (paid / invested) and a sell (received / net proceeds):
+// the header follows the action filter, and says both when buys and sells are mixed
+function colLabel(k, action) {
+  const l = TX_COLS[k].label;
+  return typeof l === "string" ? l : l[action === "Buy" || action === "Sell" ? action : "mixed"];
+}
