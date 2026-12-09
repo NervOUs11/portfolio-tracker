@@ -15,6 +15,7 @@ import { convertSplitPairs, checkSplitsWithYahoo } from "./lib/splits.js";
 import ActivityPage from "./pages/ActivityPage.jsx";
 import HoldingsPage from "./pages/HoldingsPage.jsx";
 import PerformancePage from "./pages/PerformancePage.jsx";
+import RiskPage from "./pages/RiskPage.jsx";
 import DividendsPage from "./pages/DividendsPage.jsx";
 import WatchlistPage from "./pages/WatchlistPage.jsx";
 import TickerDrawer from "./components/TickerDrawer.jsx";
@@ -172,7 +173,7 @@ export default function App() {
   // The request keeps running if you leave the page; only a newer request (new data, another
   // base currency or "Refresh prices") supersedes it. A failed request is retried on the next visit.
   useEffect(() => {
-    if (tab !== "tab-performance" && tab !== "tab-dividends") return; // dividends come from the same history
+    if (!["tab-performance", "tab-risk", "tab-dividends"].includes(tab)) return; // risk & dividends come from the same history
     if (!txs.length) { perfReq.current = null; setPerf({ status: "empty" }); return; }
     const cur = perfReq.current;
     if (cur && cur.txs === txs && cur.rk === refreshKey && cur.base === base && !cur.failed) return;
@@ -412,6 +413,9 @@ export default function App() {
               </div>
               <div className={"tab-page" + (tab === "tab-performance" ? " active" : "")} ref={el => (pageRefs.current["tab-performance"] = el)}>
                 <PerformancePage active={tab === "tab-performance"} perf={perf} />
+              </div>
+              <div className={"tab-page" + (tab === "tab-risk" ? " active" : "")} ref={el => (pageRefs.current["tab-risk"] = el)}>
+                <RiskPage active={tab === "tab-risk"} perf={perf} />
               </div>
               <div className={"tab-page" + (tab === "tab-watchlist" ? " active" : "")} ref={el => (pageRefs.current["tab-watchlist"] = el)}>
                 <WatchlistPage active={tab === "tab-watchlist"} holdings={holdings} notes={notes} setNotes={setNotes} refreshKey={refreshKey} onOpenTicker={openTicker} />
