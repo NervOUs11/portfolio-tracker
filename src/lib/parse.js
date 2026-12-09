@@ -53,6 +53,14 @@ export function parseNum(s) {
   return isNaN(n) ? null : n;
 }
 
+// Split ratio "4:1", "4/1", "4 for 1", "1:10" → [splitTo, splitFrom]; null if it isn't one
+export function parseRatio(s) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(?::|\/|for|to)\s*(\d+(?:\.\d+)?)\s*$/i.exec(String(s || ""));
+  if (!m) return null;
+  const to = +m[1], from = +m[2];
+  return to > 0 && from > 0 ? [to, from] : null;
+}
+
 // ---------- Column detection ----------
 // Maps flexible header names → canonical keys. Works for the Thai sheet and generic CSVs.
 const HEADER_MAP = [
@@ -71,6 +79,8 @@ const HEADER_MAP = [
   { key: "curValue",match: h => /มูลค่าปัจจุบัน|current value|market value/i.test(h) },
   { key: "pl",      match: h => /กำไร\/ขาดทุน \(USD|^p[\/&]?l$|profit/i.test(h) },
   { key: "note",    match: h => /note|หมายเหตุ|memo/i.test(h) },
+  // Split rows: "4:1" (the app's own CSV export writes this column)
+  { key: "splitRatio", match: h => /split.?ratio|^ratio$|อัตราส่วน/i.test(h) },
 ];
 
 export function detectColumns(rows) {
@@ -120,6 +130,17 @@ export function buildTransactions(rows, det) {
     const action = actionRaw.charAt(0).toUpperCase() + actionRaw.slice(1).toLowerCase();
     const ccyRaw = get("currency").toUpperCase();
     const rowCcy = /THB|บาท/.test(ccyRaw) ? "THB" : /USD|\$/.test(ccyRaw) ? "USD" : hdrCcy;
+    // A Split row with a ratio carries only the ratio (units × splitTo/splitFrom, no money)
+    const ratio = action === "Split" ? parseRatio(get("splitRatio")) : null;
+    if (ratio) {
+      txs.push(normCryptoTx({
+        id: nextTxId(), date, ticker, action, assetType: normAssetType(get("assetType")),
+        currency: rowCcy || "USD", ccyDefaulted: !rowCcy, fx: null,
+        splitTo: ratio[0], splitFrom: ratio[1], ratioFrom: "file",
+        price: null, shares: null, amount: null, fee: null, cost: null, note: get("note"),
+      }));
+      continue;
+    }
     txs.push(normCryptoTx({ // THB_BTC → BTC, crypto, paid in THB
       id: nextTxId(),
       date, ticker, action,

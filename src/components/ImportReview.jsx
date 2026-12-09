@@ -39,15 +39,21 @@ export default function ImportReview({ fileName, rows: initial, splits = [], txs
       </Hint>
       {splits.length > 0 && (
         <div className="ir-splits">
-          <b>Stock split{splits.length > 1 ? "s" : ""} found</b> — each Sell + Split pair is replaced by one Split row
+          <b>Stock split{splits.length > 1 ? "s" : ""}</b> — imported as one Split row each
           (units × ratio, cost unchanged, no money moved):
           <ul>
-            {splits.map(c => (
-              <li key={c.ticker + c.date}>
-                <span className="ticker">{c.ticker}</span> <span className="split-ratio">{c.splitTo}:{c.splitFrom}</span> on {c.date}{" "}
-                {c.yahoo === true ? <span className="pos">✓ matches Yahoo</span>
-                  : c.yahoo === false ? <span className="ir-warn">⚠ no matching split on Yahoo — ratio taken from your units</span>
-                  : <span className="ir-muted">(ratio taken from your units)</span>}
+            {splits.map((c, i) => (
+              <li key={c.ticker + c.date + i}>
+                <span className="ticker">{c.ticker}</span>{" "}
+                {c.kind === "missing" ? <>on {c.date}{" "}
+                  <span className="ir-warn">⚠ no ratio in the file and no split on Yahoo within 7 days of this date —
+                    imported without a ratio (no effect on units); set it on the Activity page</span></>
+                  : <><span className="split-ratio">{c.splitTo}:{c.splitFrom}</span> on {c.date}{" "}
+                  {c.kind === "file" ? <span className="ir-muted">(ratio from your file)</span>
+                    : c.kind === "lookup" ? <span className="pos">✓ ratio and date from Yahoo</span>
+                    : c.yahoo === true ? <span className="pos">✓ Sell + Split pair, matches Yahoo</span>
+                    : c.yahoo === false ? <span className="ir-warn">⚠ Sell + Split pair, no matching split on Yahoo — ratio taken from your units</span>
+                    : <span className="ir-muted">(Sell + Split pair, ratio taken from your units)</span>}</>}
               </li>
             ))}
           </ul>
