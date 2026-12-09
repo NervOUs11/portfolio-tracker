@@ -269,25 +269,94 @@ export function monthlyReturns(chart) {
   return out;
 }
 
-/** Underwater series + worst drawdown with its peak / trough / recovery dates (deposit-neutral). */
-export function drawdowns(chart) {
-  let peak = 1, peakD = chart[0]?.d, worst = { dd: 0 }, cur = null;
-  const series = chart.map(p => {
-    if (p.twr >= peak) {
-      if (cur && cur.dd < worst.dd) worst = { ...cur, recovered: p.d };
-      peak = p.twr; peakD = p.d; cur = null;
-      return { d: p.d, dd: 0 };
-    }
-    const dd = p.twr / peak - 1;
-    if (!cur || dd < cur.dd) cur = { dd, peak: peakD, trough: p.d };
-    return { d: p.d, dd };
+// ---------- Risk metrics ----------
+const TRADING_DAYS = 252;
+const DAY_MS = 86400000;
+
+/** Daily returns for one subject of the chart: "mine" (TWR index), "QQQ" or "VOO" (price in base currency). */
+export function dailyReturns(chart, subject = "mine") {
+  const k = subject === "mine" ? null : subject.toLowerCase();
+  return chart.map(p => {
+    const end = k ? p[k + "P"] : p.twr, start = k ? p[k + "Pp"] : p.tp;
+    const r = start > 0 && end > 0 ? end / start - 1 : 0;
+    return { d: p.d, r: isFinite(r) ? r : 0 };
   });
-  if (cur && cur.dd < worst.dd) worst = { ...cur, recovered: null };
-  const current = series.length ? series[series.length - 1].dd : 0;
-  return { series, worst, current };
 }
 
-// Chart range selection (all / ytd / 6m / 3m / "y:<year>")
+/** Drawdown walk over daily returns: underwater series, deepest drop, longest time below a peak. */
+export function drawdownStats(rets) {
+  let idx = 1, peak = 1, peakD = rets[0]?.d, cur = null;
+  let worst = { dd: 0 }, longest = null;
+  const close = (endD, recovered) => {
+    if (!cur) return;
+    const days = Math.round((new Date(endD) - new Date(cur.peak)) / DAY_MS);
+    if (cur.dd < worst.dd) worst = { ...cur, recovered: recovered ? endD : null };
+    if (!longest || days > longest.days) longest = { peak: cur.peak, end: endD, recovered, days, dd: cur.dd };
+  };
+  const series = rets.map(({ d, r }) => {
+    idx *= 1 + r;
+    if (idx >= peak - 1e-12) {
+      close(d, true);
+      peak = idx; peakD = d; cur = null;
+      return { d, dd: 0 };
+    }
+    const dd = idx / peak - 1;
+    if (!cur) cur = { dd, peak: peakD, trough: d };
+    else if (dd < cur.dd) { cur.dd = dd; cur.trough = d; }
+    return { d, dd };
+  });
+  if (cur) close(rets[rets.length - 1].d, false);
+  return { series, worst, longest, current: series.length ? series[series.length - 1].dd : 0 };
+}
+
+const mean = a => a.reduce((s, x) => s + x, 0) / (a.length || 1);
+
+/**
+ * Risk numbers for a slice of the chart. rf = annual risk-free rate (e.g. 0.04), bench = "QQQ" | "VOO"
+ * for beta / alpha. Ratios use daily returns annualized with 252 trading days.
+ */
+export function riskMetrics(chart, { subject = "mine", bench = "VOO", rf = 0, from = null } = {}) {
+  if (chart.length < 3) return null;
+  const rets = dailyReturns(chart, subject);
+  const r = rets.map(x => x.r), n = r.length;
+  const rfD = Math.pow(1 + rf, 1 / TRADING_DAYS) - 1;
+  const m = mean(r);
+  const sd = Math.sqrt(r.reduce((s, x) => s + (x - m) ** 2, 0) / (n - 1));
+  const downside = Math.sqrt(r.reduce((s, x) => s + Math.min(0, x - rfD) ** 2, 0) / n);
+  const dd = drawdownStats(rets);
+
+  const total = r.reduce((p, x) => p * (1 + x), 1) - 1;
+  // Years from the range start to now, the same span the Performance page annualizes over
+  const yrs = (Date.now() - new Date(from || chart[0].d)) / (365.25 * DAY_MS);
+  const cagr = yrs > 0 && total > -1 ? Math.pow(1 + total, 1 / yrs) - 1 : null;
+
+  const b = dailyReturns(chart, bench).map(x => x.r), mb = mean(b);
+  const varB = b.reduce((s, x) => s + (x - mb) ** 2, 0) / (n - 1);
+  const cov = r.reduce((s, x, i) => s + (x - m) * (b[i] - mb), 0) / (n - 1);
+  const beta = varB > 0 ? cov / varB : null;
+
+  let best = null, worst = null;
+  rets.forEach((x, i) => {
+    if (i === 0 && subject !== "mine") return; // benchmarks have no return on the first point
+    if (!best || x.r > best.r) best = x;
+    if (!worst || x.r < worst.r) worst = x;
+  });
+
+  return {
+    yrs, total, cagr, dd,
+    vol: sd * Math.sqrt(TRADING_DAYS),
+    sharpe: sd > 0 ? (m - rfD) / sd * Math.sqrt(TRADING_DAYS) : null,
+    sortino: downside > 0 ? (m - rfD) / downside * Math.sqrt(TRADING_DAYS) : null,
+    calmar: cagr != null && dd.worst.dd < 0 ? cagr / -dd.worst.dd : null,
+    beta,
+    // Jensen's alpha: excess return not explained by the benchmark exposure, annualized
+    alpha: beta == null ? null : ((m - rfD) - beta * (mb - rfD)) * TRADING_DAYS,
+    corr: varB > 0 && sd > 0 ? cov / (Math.sqrt(varB) * sd) : null,
+    best, worst,
+  };
+}
+
+// Chart range selection (all / ytd / 6m / 3m / 1y / 3y / 5y / "y:<year>")
 export function filterChart(chart, range) {
   if (!chart.length || range === "all") return chart;
   let filtered;
@@ -300,7 +369,8 @@ export function filterChart(chart, range) {
     if (range === "ytd") from = last.getUTCFullYear() + "-01-01";
     else {
       const d = new Date(last);
-      d.setUTCMonth(d.getUTCMonth() - (range === "1y" ? 12 : range === "6m" ? 6 : 3));
+      const n = parseInt(range, 10) || 3;
+      d.setUTCMonth(d.getUTCMonth() - (range.endsWith("y") ? n * 12 : n));
       from = d.toISOString().slice(0, 10);
     }
     filtered = chart.filter(p => p.d >= from);

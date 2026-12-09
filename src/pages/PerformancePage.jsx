@@ -2,17 +2,17 @@ import { useMemo, useRef, useState } from "react";
 import { animate, stagger, svg } from "animejs";
 import { fmtPct, plClass, fmtSigned, fmtMoney, CHART_COLORS as C, loadPref, savePref } from "../lib/portfolio.js";
 import { ccySym } from "../lib/assets.js";
-import { BENCHMARKS, filterChart, rangeMWR, rangeTWR, monthlyReturns, drawdowns } from "../lib/performance.js";
+import { BENCHMARKS, filterChart, rangeMWR, rangeTWR, monthlyReturns } from "../lib/performance.js";
 import { useAnime } from "../hooks/anime.js";
 import { Card, Icon, InfoTip, SectionHead, Drawer, showTip, hideTip } from "../components/common.jsx";
 import Select from "../components/Select.jsx";
 import { exportSvgPng, today } from "../lib/exportImage.js";
 
 const pctFmt = v => fmtPct(v);
-const pct = r => (r == null || !isFinite(r) ? "–" : fmtPct(r * 100));
+export const pct = r => (r == null || !isFinite(r) ? "–" : fmtPct(r * 100));
 const pp = r => (r == null || !isFinite(r) ? "–" : (r >= 0 ? "+" : "") + (r * 100).toFixed(2) + " pp");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const fmtDate = d => { const [y, m, dd] = d.split("-"); return `${+dd} ${MONTHS[+m - 1]} ${y}`; };
+export const fmtDate = d => { const [y, m, dd] = d.split("-"); return `${+dd} ${MONTHS[+m - 1]} ${y}`; };
 const fmtCompact = (v, base) => {
   const a = Math.abs(v), s = (v < 0 ? "-" : "") + ccySym(base);
   if (a >= 1e6) return s + (a / 1e6).toFixed(a >= 1e7 ? 1 : 2).replace(/\.?0+$/, "") + "M";
@@ -21,6 +21,11 @@ const fmtCompact = (v, base) => {
 };
 
 export default function PerformancePage({ active, perf }) {
+  return <PerfGate perf={perf}>{P => <PerformanceContent P={P} active={active} />}</PerfGate>;
+}
+
+/** Loading / empty / error states shared by every page built on the price history (Performance, Risk). */
+export function PerfGate({ perf, children }) {
   if (perf?.status === "empty")
     return <div className="empty">No transactions in this portfolio yet — add some on the Activity page.</div>;
   if (!perf || perf.status === "loading")
@@ -29,7 +34,7 @@ export default function PerformancePage({ active, perf }) {
     return <div className="empty">Could not compute performance: {perf.error}.<br />
       The server must be running (npm run dev) with internet access to Yahoo Finance / Finnomena.
       Check that every ticker is valid (crypto: BTC, ETH… · Thai funds: the fund code, e.g. K-USA-A(A) · Thai stocks: PTT.BK).</div>;
-  return <PerformanceContent P={perf.data} active={active} />;
+  return children(perf.data);
 }
 
 // ---------- Explanations (shown in (i) popovers and the guide drawer) ----------
@@ -60,10 +65,6 @@ const TXT = {
     <p>ตัวเลขด้านบนกราฟคิดเฉพาะช่วงที่เลือกเสมอ · ช่วงที่ยาวไม่ถึง 1 ปีจะไม่แปลงเป็นต่อปี</p>
   </>,
   thb: <p>มูลค่าทั้งหมดแสดงเป็นบาท: สินทรัพย์ที่ซื้อขายเป็น USD (รวมถึง QQQ / VOO) แปลงเป็นบาทด้วยอัตราแลกเปลี่ยนของแต่ละวัน ผลตอบแทนจึงรวมผลของค่าเงินด้วย</p>,
-  maxDD: <p>การร่วงหนักที่สุดจากจุดสูงสุดลงไปจุดต่ำสุด คิดจากดัชนี TWR (ไม่สนการเติม/ถอนเงิน) — บอกว่าเคยต้อง "ทนเห็นพอร์ตติดลบ" หนักสุดแค่ไหน</p>,
-  curDD: <p>ตอนนี้อยู่ต่ำกว่าจุดสูงสุดเดิมกี่ % (0% = อยู่ที่ all-time high)</p>,
-  vol: <p>ความผันผวนต่อปี = ส่วนเบี่ยงเบนมาตรฐานของผลตอบแทนรายวัน × √252 · ยิ่งสูงยิ่งแกว่งแรง (ดัชนี S&P 500 ปกติอยู่ราว 15–20%)</p>,
-  bestWorst: <p>วันที่พอร์ตขึ้น/ลงมากที่สุดในวันเดียว (ผลตอบแทนรายวันแบบ TWR)</p>,
   monthly: <p>ผลตอบแทน TWR รายเดือน สีเขียวยิ่งเข้มยิ่งดี สีแดงยิ่งเข้มยิ่งแย่ · ชี้ที่ช่องเพื่อดูเทียบ QQQ / VOO เดือนเดียวกัน · คอลัมน์ Year คือผลตอบแทนทั้งปี</p>,
   cagr: <>
     <p><b>CAGR</b> = อัตราโตเฉลี่ยต่อปีแบบทบต้น คิดจาก TWR (ตัดผลของการเติม/ถอนเงิน) เทียบกับการถือ QQQ / VOO ช่วงเดียวกัน</p>
@@ -76,7 +77,6 @@ const TXT = {
 function PerformanceContent({ P, active }) {
   const money = v => fmtMoney(v, P.base);
   const [guide, setGuide] = useState(false);
-  const dd = useMemo(() => drawdowns(P.chart), [P.chart]);
   const timing = P.mine.mwr != null && P.twrAnnual != null ? P.mine.mwr - P.twrAnnual : null;
 
   const ref = useRef(null);
@@ -109,31 +109,6 @@ function PerformanceContent({ P, active }) {
           <Card label="Timing effect" info={TXT.timing} infoTitle="Timing effect (MWR − TWR)" cls={plClass(timing)}
             value={timing == null ? null : timing * 100} format={v => (v >= 0 ? "+" : "") + v.toFixed(2) + " pp"}
             delta={timing == null ? "" : timing >= 0 ? "timing helped" : "timing hurt"} deltaCls={plClass(timing)} />
-        </div>
-      </section>
-
-      <section>
-        <SectionHead title="Risk" info={<>{TXT.maxDD}{TXT.vol}</>} infoTitle="Risk numbers"
-          sub="deposit-neutral (TWR index)" />
-        <div className="cards cards-5">
-          <Card label="Max drawdown" info={TXT.maxDD} cls={plClass(P.maxDD)} value={P.maxDD * 100} format={pctFmt}
-            delta={dd.worst.peak ? `${fmtDate(dd.worst.peak)} → ${fmtDate(dd.worst.trough)}` : ""} />
-          <Card label="Current drawdown" info={TXT.curDD} cls={dd.current < 0 ? "neg" : "pos"} value={dd.current * 100}
-            format={pctFmt} delta={dd.current < -1e-9 ? "below the all-time high" : "at the all-time high"} />
-          <Card label="Volatility · per year" info={TXT.vol} value={P.vol == null ? null : P.vol * 100} format={v => v.toFixed(2) + "%"} />
-          <Card label="Best day" info={TXT.bestWorst} cls="pos" value={P.best ? P.best.r * 100 : null} format={pctFmt}
-            delta={P.best ? fmtDate(P.best.d) : ""} />
-          <Card label="Worst day" info={TXT.bestWorst} cls="neg" value={P.worst ? P.worst.r * 100 : null} format={pctFmt}
-            delta={P.worst ? fmtDate(P.worst.d) : ""} />
-        </div>
-        <div className="panel">
-          <div className="mini-head">
-            <span>Drawdown from peak</span>
-            {dd.worst.peak && <span className="mini-note">
-              worst {pct(dd.worst.dd)} · {dd.worst.recovered ? `recovered ${fmtDate(dd.worst.recovered)}` : "not recovered yet"}
-            </span>}
-          </div>
-          <Underwater series={dd.series} active={active} />
         </div>
       </section>
 
@@ -180,7 +155,9 @@ function PerformanceContent({ P, active }) {
           <p>ถ้า <b>MWR สูงกว่า TWR</b> แปลว่าคุณจับจังหวะใส่เงินได้ดี (ใส่เงินก่อนตลาดขึ้น) ถ้าต่ำกว่า แปลว่าจังหวะใส่เงินยังไม่ค่อยดี
             ส่วน TWR ใช้เทียบกับ benchmark ในตาราง "CAGR vs benchmarks" ได้เลย</p>
         </GuideSection>
-        <GuideSection title="Risk">{TXT.maxDD}{TXT.curDD}{TXT.vol}{TXT.bestWorst}</GuideSection>
+        <GuideSection title="Risk">
+          <p>Drawdown, volatility, Sharpe / Sortino / Calmar, Beta และ Alpha ย้ายไปอยู่หน้า <b>Risk</b> แล้ว</p>
+        </GuideSection>
         <GuideSection title="CAGR vs benchmarks">{TXT.cagr}</GuideSection>
         <GuideSection title="Monthly returns">{TXT.monthly}</GuideSection>
         <GuideSection title="What if">{TXT.whatIf}</GuideSection>
@@ -320,66 +297,6 @@ function MonthlyHeatmap({ chart, currentYear }) {
         </table>
       </div>
     </>
-  );
-}
-
-// ---------- Underwater (drawdown) chart ----------
-function Underwater({ series, active }) {
-  const UW = 860, UH = 130, l = 48, r = 10, t = 8, b = 22;
-  const geo = useMemo(() => {
-    const n = series.length;
-    if (n < 2) return null;
-    const minDD = Math.min(-0.01, ...series.map(p => p.dd));
-    const lo = Math.floor(minDD * 20) / 20; // nearest 5% below
-    const X = i => l + (UW - l - r) * i / (n - 1);
-    const Y = v => t + (UH - t - b) * (v / lo);
-    const pts = series.map((p, i) => X(i).toFixed(1) + "," + Y(p.dd).toFixed(1)).join(" ");
-    const area = `${X(0)},${Y(0)} ${pts} ${X(n - 1)},${Y(0)}`;
-    const grid = [0, lo / 2, lo].map(v => ({ v, y: Y(v) }));
-    const tickN = Math.min(5, n);
-    const ticks = Array.from({ length: tickN }, (_, k) => {
-      const i = Math.round(k * (n - 1) / (tickN - 1));
-      return { x: X(i), label: series[i].d.slice(0, 7), anchor: k === 0 ? "start" : k === tickN - 1 ? "end" : "middle" };
-    });
-    return { X, Y, pts, area, grid, ticks };
-  }, [series]);
-  const ref = useRef(null);
-  const [hover, setHover] = useState(null);
-  useAnime(ref, () => {
-    animate(".uw-area", { opacity: { from: 0, to: 1 }, duration: 900, ease: "outQuad" });
-  }, [series], active && !!geo);
-  if (!geo) return null;
-  const onMove = e => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / rect.width * UW;
-    const i = Math.max(0, Math.min(series.length - 1, Math.round((x - l) / (UW - l - r) * (series.length - 1))));
-    setHover(i);
-    showTip(e, `<b>${fmtDate(series[i].d)}</b><br>Below peak: <b class="${series[i].dd < 0 ? "neg" : ""}">${pct(series[i].dd)}</b>`);
-  };
-  return (
-    <div ref={ref}>
-      <svg viewBox={`0 0 ${UW} ${UH}`} className="chart-svg" onMouseMove={onMove} onMouseLeave={() => { setHover(null); hideTip(); }}>
-        <defs>
-          <linearGradient id="uwGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#FF453A" stopOpacity=".15" />
-            <stop offset="100%" stopColor="#FF453A" stopOpacity=".55" />
-          </linearGradient>
-        </defs>
-        {geo.grid.map((g, i) => (
-          <g key={i}>
-            <line x1={l} x2={UW - r} y1={g.y} y2={g.y} stroke={C.grid} strokeDasharray={i ? "2 4" : undefined} />
-            <text x={l - 8} y={g.y + 4} textAnchor="end" className="axis-text">{(g.v * 100).toFixed(0)}%</text>
-          </g>
-        ))}
-        {geo.ticks.map((tk, i) => <text key={i} x={tk.x} y={UH - 5} textAnchor={tk.anchor} className="axis-text">{tk.label}</text>)}
-        <polygon className="uw-area" points={geo.area} fill="url(#uwGrad)" />
-        <polyline points={geo.pts} fill="none" stroke="#FF453A" strokeWidth="1.4" strokeLinejoin="round" />
-        {hover != null && <>
-          <line x1={geo.X(hover)} x2={geo.X(hover)} y1={t} y2={UH - b} stroke={C.cursor} />
-          <circle cx={geo.X(hover)} cy={geo.Y(series[hover].dd)} r="3.5" fill="#FF453A" stroke={C.dotStroke} strokeWidth="2" />
-        </>}
-      </svg>
-    </div>
   );
 }
 
