@@ -11,7 +11,7 @@ import Sidebar, { TABS, ALL_ID } from "./components/Sidebar.jsx";
 import Dropzone from "./components/Dropzone.jsx";
 import ImportReview from "./components/ImportReview.jsx";
 import { reviewSymbols, buildImportReview, applyImportChoices, mergeImport } from "./lib/importReview.js";
-import { convertSplitPairs, checkSplitsWithYahoo } from "./lib/splits.js";
+import { convertSplitPairs, checkSplitsWithYahoo, fillSplitRatios } from "./lib/splits.js";
 import ActivityPage from "./pages/ActivityPage.jsx";
 import HoldingsPage from "./pages/HoldingsPage.jsx";
 import PerformancePage from "./pages/PerformancePage.jsx";
@@ -225,8 +225,13 @@ export default function App() {
       // Sell + Split pairs (the sheet's way of recording a split) → one Split row with a ratio,
       // checked against Yahoo's split history
       const paired = convertSplitPairs(parsed);
-      const { txs: withSplits, checks } = await checkSplitsWithYahoo(paired.txs, paired.converted,
-        (sym, from) => api.fetchHistory(sym, from));
+      const history = (sym, from) => api.fetchHistory(sym, from);
+      const checked = await checkSplitsWithYahoo(paired.txs, paired.converted, history);
+      // Split rows with no ratio: the ratio of Yahoo's split on that date
+      const filled = await fillSplitRatios(checked.txs, history);
+      const withSplits = filled.txs;
+      const checks = [...checked.checks.map(c => ({ ...c, kind: "pair" })), ...filled.checks]
+        .sort((a, b) => a.date.localeCompare(b.date));
       const { quotes: q } = await api.fetchQuotes(reviewSymbols(withSplits));
       setImporting(false);
       setPendingImport({ fileName: file.name, txs: withSplits, rows: buildImportReview(withSplits, q, cv.live, txs), splits: checks });

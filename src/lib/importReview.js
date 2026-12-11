@@ -128,10 +128,10 @@ export function mergeImport(existing, incoming) {
 
 // Apply the choices: ticker (+ ".BK"), asset type, THB for Thai stocks / funds when the CSV didn't
 // say which currency, and Total paid = NAV × units for fund buys missing it. The parse-time
-// ccyDefaulted marker is dropped.
+// ccyDefaulted / ratioFrom markers are dropped.
 export function applyImportChoices(txs, rows) {
   const byTicker = Object.fromEntries(rows.map(r => [r.ticker, r]));
-  return txs.map(({ ccyDefaulted, ...t }) => {
+  return txs.map(({ ccyDefaulted, ratioFrom, ...t }) => {
     const r = byTicker[t.ticker];
     if (!r) return t;
     const thai = r.type === "fund" || ((r.type === "stock" || r.type === "etf") && r.market === "th");

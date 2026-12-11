@@ -163,26 +163,53 @@ The app needs the local server (for live prices, persistence and the Performance
 
 ## CSV format
 
-The parser scans the first 10 rows for a header row and matches columns by name.
-Only **date**, **ticker**, and **action** are required; everything else is optional.
+The parser scans the first 10 rows for a header row and matches columns by name (case-insensitive).
+The header row is the first one that has a **date**, **ticker** and **action** column; everything
+else is optional. Reading stops at the first gap of empty columns, so a summary block pasted to the
+right of the data is ignored.
 
-| Column | Accepted header names (examples) |
-|---|---|
-| Date *(required)* | `Date`, `วันที่` |
-| Ticker *(required)* | `Ticker`, `Symbol`, `ชื่อหุ้น` |
-| Action *(required)* | `Action`, `Side`, `Type` — values `Buy` / `Sell` / `Split` |
-| Price | `Price`, `ราคาตอนที่ซื้อ/ขาย (USD)` |
-| Shares | `Shares`, `Qty`, `Quantity`, `จำนวนหุ้น` |
-| Total paid | `Amount`, `Total paid`, `ราคาที่จ่าย (USD)` |
-| Fee | `Fee`, `Commission`, `ค่าธรรมเนียม (USD)` |
-| Invested | `Cost`, `Invested`, `ต้นทุน (USD)` |
-| Note | `Note`, `Memo`, `หมายเหตุ` |
-| Asset type | `Asset type`, `ประเภทสินทรัพย์` — `stock` / `etf` / `fund` (`กองทุน`) / `crypto` |
-| Currency | `Currency`, `สกุลเงิน` — `USD` / `THB`. Without it, the currency named in any money header — Price, Total paid, Invested or Fee, e.g. `ต้นทุน (บาท)` or `ราคาที่จ่าย (USD)` (`THB`/`บาท` → THB) — else USD |
-| FX rate | `FX`, `Exchange rate` — THB per USD (optional) |
+| Column | A header matches when it… | Examples |
+|---|---|---|
+| Date *(required)* | starts with `date`, or contains `วันที่` | `Date`, `วันที่ซื้อ` |
+| Ticker *(required)* | contains `ticker`, `symbol`, `stock`, `ชื่อหุ้น` or `ชื่อ` | `Ticker`, `Symbol`, `ชื่อหุ้น` |
+| Asset type | starts with `asset`, or contains `asset type`, `ประเภทสินทรัพย์` or `สินทรัพย์` — values `stock` / `etf` / `fund` (`กองทุน`) / `crypto` | `Asset type`, `ประเภทสินทรัพย์` |
+| Currency | is exactly `Currency` or `CCY`, or contains `สกุลเงิน` — values `USD` / `THB` (`บาท`, `$` also work) | `Currency`, `สกุลเงิน` |
+| FX rate | starts with `fx`, or contains `exchange rate` or `อัตราแลกเปลี่ยน` — THB per USD | `FX`, `Exchange rate` |
+| Action *(required)* | contains `action`, `side`, `type` or `ประเภท` — values `Buy` / `Sell` / `Split`, any case | `Action`, `Side`, `ประเภท` |
+| Price | starts with `price`, or contains `ราคา` or `NAVตอนที่` | `Price`, `ราคาตอนที่ซื้อ/ขาย (USD)`, `NAVตอนที่ซื้อ` |
+| Units | contains `shares`, `quantity`, `qty`, `units`, `จำนวนหุ้น` or `จำนวนหน่วย` | `Shares`, `Units`, `จำนวนหน่วย` |
+| Total paid | starts with `amount`, or contains `total paid` or `ราคาที่จ่าย` | `Amount`, `Total paid`, `ราคาที่จ่าย (USD)` |
+| Fee | contains `fee`, `commission` or `ค่าธรรมเนียม` | `Fee`, `ค่าธรรมเนียม (USD)` |
+| Invested | starts with `cost` or `invested`, or is `ต้นทุน` / starts with `ต้นทุน (` (any spacing) | `Cost`, `Invested`, `ต้นทุน (บาท)` |
+| Note | contains `note`, `memo` or `หมายเหตุ` | `Note`, `หมายเหตุ` |
+| Split ratio | contains `split ratio` or `อัตราส่วน`, or is exactly `Ratio` — on Split rows, `4:1`, `4/1`, `4 for 1`, `1:10` (reverse) | `Split ratio` |
 
-> The UI labels the `Amount` field **Total paid** and the `Cost` field **Invested**, but
-> the parser still accepts the original header names for compatibility.
+How the matching works, and what to watch for:
+
+- **Each header is tried against the fields in the order of this table and goes to the first one
+  it matches that isn't taken yet; when several columns match a field, the leftmost wins. `Asset type` / `ประเภทสินทรัพย์` are checked before Action, so they don't
+  become the action column.
+- **Any header containing `ราคา` can become Price.** The first such column in the file is Price,
+  so put the price column **before** `ราคาที่จ่าย` — otherwise the amount paid is read as the price.
+- **On a Sell row**, Total paid is the amount received and Invested the net proceeds (received − fee).
+- **Currency**: without a Currency column, the currency named in any money header (Price, Total
+  paid, Invested or Fee — e.g. `ต้นทุน (บาท)`, `ราคาที่จ่าย (USD)`; `THB`/`บาท` → THB) applies to
+  every row; else USD (corrected to THB for tickers found on SET in the review step).
+- Current value (`มูลค่าปัจจุบัน`, `Current value`, `Market value`) and P/L (`P/L`, `Profit`,
+  `กำไร/ขาดทุน (USD…`) columns are recognized but not saved — they're recomputed from live prices.
+- Other columns are ignored, including the `Portfolio` column of the app's own CSV export.
+
+**Splits** — a Split row gets its ratio, in this order:
+1. the **Split ratio** column, when the row has one (the app's own CSV export writes it);
+2. a **Sell + Split pair** on the same day (the Google-Sheet way: sell the old units, "buy" the new
+   ones) becomes one Split row with ratio = new units ÷ old units, checked against Yahoo;
+3. otherwise the ratio of the split **Yahoo lists for that ticker within 7 days of the row's date**
+   (the date moves to Yahoo's). A ticker with no suffix is also tried as a Thai stock (`PTT` →
+   `PTT.BK`). Thai funds and crypto have no split history there.
+
+The review screen lists every split and where its ratio came from. A Split row with no ratio, no
+pair and nothing found on Yahoo is imported without a ratio (it changes no units) and flagged, so
+you can set the ratio on the Activity page.
 
 **Choose what each ticker is** — after a CSV is parsed, a review screen lists every ticker before
 anything is saved. Each one is looked up as every kind of asset it could be — a US/global listing

@@ -72,3 +72,50 @@ export async function checkSplitsWithYahoo(txs, converted, history) {
   }
   return { txs: out.slice().sort((a, b) => a.date - b.date), checks };
 }
+
+/**
+ * Split rows with no ratio (and no units to pair with a sell) get the ratio of the split Yahoo lists
+ * for that ticker within 7 days of the row's date; the date moves to Yahoo's. Thai funds and crypto
+ * have no split history there. A ticker without a suffix is also tried as a Thai stock (PTT → PTT.BK).
+ * Ratio rows read from the CSV are reported too, so the review lists every split it imports.
+ * history(symbol, fromISO) → { splits: [{ date, numerator, denominator }] }.
+ * Returns { txs, checks: [{ ticker, date, splitTo, splitFrom, kind: "file" | "lookup" | "missing" }] }.
+ */
+export async function fillSplitRatios(txs, history) {
+  const checks = [];
+  const cache = new Map();
+  const splitsOf = async (sym, from) => {
+    const key = sym + "|" + from;
+    if (!cache.has(key)) cache.set(key, history(sym, from).then(h => h.splits || [], () => []));
+    return cache.get(key);
+  };
+  const out = [];
+  for (const t of txs) {
+    if (isRatioSplit(t) && t.ratioFrom === "file") {
+      checks.push({ ticker: t.ticker, date: day(t), splitTo: t.splitTo, splitFrom: t.splitFrom, kind: "file" });
+    }
+    if (t.action !== "Split" || isRatioSplit(t) || t.shares > 0) { out.push(t); continue; }
+    let hit = null;
+    if (t.assetType !== "fund" && t.assetType !== "crypto") {
+      const from = new Date(t.date - 30 * 86400000).toISOString().slice(0, 10);
+      const syms = /[.\-]/.test(t.ticker) ? [t.ticker] : [t.ticker, t.ticker + ".BK"];
+      for (const sym of syms) {
+        const near = (await splitsOf(sym, from))
+          .map(y => ({ ...y, gap: Math.abs(Date.parse(y.date) - t.date) }))
+          .filter(y => y.gap <= 7 * 86400000 && y.numerator > 0 && y.denominator > 0)
+          .sort((a, b) => a.gap - b.gap)[0];
+        if (near) { hit = near; break; }
+      }
+    }
+    if (hit) {
+      const row = { ...t, date: new Date(hit.date + "T00:00:00Z"), splitTo: hit.numerator, splitFrom: hit.denominator,
+        price: null, shares: null, amount: null, fee: null, cost: null };
+      out.push(row);
+      checks.push({ ticker: t.ticker, date: hit.date, splitTo: hit.numerator, splitFrom: hit.denominator, kind: "lookup" });
+    } else {
+      out.push(t);
+      checks.push({ ticker: t.ticker, date: day(t), kind: "missing" });
+    }
+  }
+  return { txs: out.sort((a, b) => a.date - b.date), checks };
+}
