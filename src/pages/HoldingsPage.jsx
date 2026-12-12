@@ -178,6 +178,7 @@ function HoldingsTable({ holdings, tags, onTagsChange, active, base, onOpenTicke
 // ---------- Cash: this portfolio's share of the cash wallet (Main: the whole wallet) ----------
 function CashPanel({ balances, share, rates, cv, cashBase, onOpenCash }) {
   const rows = Object.entries(balances || {}).filter(([, v]) => Math.abs(v) > 0.005);
+  const given = Object.entries(share || {}).map(([c, v]) => `${+(+v).toFixed(2)}% of the ${c}`).join(" · ");
   return (
     <div className="panel">
       {rows.length ? (
@@ -198,7 +199,7 @@ function CashPanel({ balances, share, rates, cv, cashBase, onOpenCash }) {
       <Hint style={{ marginTop: 10 }}>
         {share === null
           ? <>The whole cash wallet, unallocated cash included. </>
-          : <>This portfolio gets <b>{(+share || 0).toFixed(2)}%</b> of the cash wallet — that share of every currency. </>}
+          : given && <>From the cash wallet this portfolio gets <b>{given}</b>. </>}
         <button type="button" className="cash-link" onClick={onOpenCash}>Edit balances and shares in Cash →</button>
       </Hint>
     </div>

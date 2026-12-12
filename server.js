@@ -461,9 +461,9 @@ app.post("/api/portfolios/:id/cash", (req, res) => {
 });
 
 // ---- Cash wallet: data/cash_wallet.json ----
-// { balances: { THB: 120000, USD: 3000, EUR: 50, … }, shares: { <portfolio id>: 40, … } }
-// All cash lives here, in any currency, as plain balances (no history). Each portfolio's cash is its
-// share (%) of the wallet; what isn't given to a portfolio is unallocated.
+// { balances: { THB: 120000, USD: 3000, EUR: 50, … }, shares: { <portfolio id>: { THB: 40, USD: 100 }, … } }
+// All cash lives here, in any currency, as plain balances (no history). Each portfolio gets its own
+// share (%) of each currency; what isn't given to a portfolio is unallocated.
 const WALLET_FILE = path.join(DATA_DIR, "cash_wallet.json");
 const CCY_RE = /^[A-Z]{3}$/;
 
@@ -471,27 +471,35 @@ function cleanWallet(w) {
   const balances = {}, shares = {};
   for (const [c, v] of Object.entries(w?.balances || {})) if (CCY_RE.test(c) && isFinite(+v)) balances[c] = +v;
   const ids = new Set(loadPortfolios().portfolios.map(p => p.id));
-  for (const [id, v] of Object.entries(w?.shares || {}))
-    if (ids.has(id) && +v > 0) shares[id] = Math.min(100, +v);
+  for (const [id, v] of Object.entries(w?.shares || {})) {
+    if (!ids.has(id)) continue;
+    const mine = {};
+    for (const c of Object.keys(balances)) {
+      const pct = v && typeof v === "object" ? +v[c] : +v; // older files: one % for every currency
+      if (pct > 0) mine[c] = Math.min(100, pct);
+    }
+    if (Object.keys(mine).length) shares[id] = mine;
+  }
   return { balances, shares };
 }
 
 // First run: the portfolios' old cash.json balances are added up into the wallet, and each portfolio
-// gets the share of it it had (by value, at the last cached USD/THB close). The old files are kept.
+// gets the share of each currency it had. The old files are kept.
 function loadWallet() {
   const w = readJSON(WALLET_FILE, null);
   if (w) return cleanWallet(w);
   const pfs = loadPortfolios().portfolios;
-  const fxClose = readJSON(path.join(HIST_DIR, "THB=X.json"), null)?.series?.at(-1)?.close || 33;
-  const balances = {}, value = {};
+  const balances = {}, own = {};
   for (const p of pfs) {
-    const c = readJSON(path.join(PF_DIR, p.id, "cash.json"), {});
+    const c = own[p.id] = readJSON(path.join(PF_DIR, p.id, "cash.json"), {});
     for (const ccy of ["USD", "THB"]) if (+c[ccy]) balances[ccy] = (balances[ccy] || 0) + +c[ccy];
-    value[p.id] = (+c.USD || 0) * fxClose + (+c.THB || 0);
   }
-  const total = Object.values(value).reduce((s, v) => s + v, 0);
   const shares = {};
-  if (total > 0) for (const p of pfs) if (value[p.id] > 0) shares[p.id] = Math.round(value[p.id] / total * 10000) / 100;
+  for (const p of pfs) for (const ccy in balances) {
+    // Rounded down so the shares never add up to more than 100%
+    const pct = Math.floor((+own[p.id][ccy] || 0) / balances[ccy] * 10000) / 100;
+    if (pct > 0) (shares[p.id] ||= {})[ccy] = pct;
+  }
   const fresh = { balances, shares };
   writeJSON(WALLET_FILE, fresh);
   return fresh;
@@ -501,8 +509,10 @@ app.get("/api/wallet", (req, res) => res.json(loadWallet()));
 
 app.post("/api/wallet", (req, res) => {
   const w = cleanWallet(req.body);
-  const sum = Object.values(w.shares).reduce((s, v) => s + v, 0);
-  if (sum > 100.0001) return res.status(400).json({ error: "shares add up to more than 100%" });
+  for (const c of Object.keys(w.balances)) {
+    const sum = Object.values(w.shares).reduce((s, v) => s + (v[c] || 0), 0);
+    if (sum > 100.0001) return res.status(400).json({ error: `${c} shares add up to more than 100%` });
+  }
   writeJSON(WALLET_FILE, w);
   res.json(w);
 });

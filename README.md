@@ -24,10 +24,10 @@ Performance tab are written in Thai.
   included); CSV import goes into a single portfolio. Main's display currency is remembered separately.
 - **Cash wallet** — the **Cash** entry in the sidebar holds all your cash as plain balances in any of
   THB, USD, EUR, GBP, JPY, CNY, HKD, SGD, AUD, CHF and KRW (no history, just the amounts), valued at
-  live Yahoo rates (`EURTHB=X`…). Below the balances, each portfolio gets a **share (%)** of the
-  wallet: its cash is that share of every currency (a 40% share holds 40% of the THB, 40% of the
-  USD…). Shares can't add up to more than 100%; the rest stays **unallocated**. "+ rest" gives a
-  portfolio everything not yet allocated. Deleting a portfolio returns its share to unallocated.
+  live Yahoo rates (`EURTHB=X`…). Below the balances, each portfolio gets a **share (%) of each
+  currency**, set separately (e.g. 40% of the THB and all of the USD). The shares of a currency can't
+  add up to more than 100%; the rest stays **unallocated**. "+ rest" gives a portfolio everything not
+  yet allocated of that currency. Deleting a portfolio returns its share to unallocated.
 - **Asset types** — Stock, ETF, Thai fund, Crypto per transaction
   - Stocks / ETFs: Yahoo ticker (`AAPL`, `VOO`; Thai stocks with `.BK`, e.g. `PTT.BK`)
   - Crypto: `BTC`, `ETH`… (priced as `BTC-USD` on Yahoo)
@@ -130,8 +130,8 @@ Position-sizing calculator with two modes (toggle at the top):
 ### Persistence
 - Portfolio list → `data/portfolios.json`
 - Per portfolio → `data/portfolios/<id>/transactions.json`
-- Cash wallet (balances + each portfolio's share) → `data/cash_wallet.json`. On first start it is
-  built from the portfolios' old `cash.json` files (added up, shares by value); those files are left as they were
+- Cash wallet (balances + each portfolio's share of each currency; older files with one share for all currencies still load) → `data/cash_wallet.json`. On first start it is
+  built from the portfolios' old `cash.json` files (added up, shares per currency); those files are left as they were
 - Notes → `data/note.json` · Tags → `data/tag.json` · Watchlist → `data/watchlist.json` (shared by all portfolios, keyed by ticker)
 - Allocation targets → `data/targets.json` (`{ <portfolio id>: { ticker, type, tag } }`)
 - Historical price series (incl. `THB=X` and fund NAVs) → cached in `data/history_cache/` for 12 hours
@@ -279,7 +279,7 @@ The Express server ([server.js](server.js)) exposes:
 | `GET` / `POST /api/portfolios` | List / create portfolios (`{ name, baseCurrency }`). |
 | `PATCH` / `DELETE /api/portfolios/:id` | Rename or change display currency / delete a portfolio and its files (the last one can't be deleted). |
 | `GET` / `POST /api/portfolios/:id/transactions` | Load / save a portfolio's transactions. Snapshot fields (`curValue`, `pl`) are stripped on save. |
-| `GET` / `POST /api/wallet` | Load / save the cash wallet (`{ balances: { THB, USD, EUR… }, shares: { <portfolio id>: % } }`; shares over 100% are refused). |
+| `GET` / `POST /api/wallet` | Load / save the cash wallet (`{ balances: { THB, USD, EUR… }, shares: { <portfolio id>: { THB: %, USD: % } } }`; over 100% of any currency is refused). |
 | `GET` / `POST /api/portfolios/:id/cash` | Legacy per-portfolio cash (`{ USD, THB }`), only read once to build the wallet. |
 | `GET` / `POST /api/notes` | Load / save per-ticker notes (`data/note.json`, `{ TICKER: "note" }`). |
 | `GET` / `POST /api/watchlist` | Load / save watched tickers (`data/watchlist.json`, `[{ ticker, type }]`). |

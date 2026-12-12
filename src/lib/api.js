@@ -85,7 +85,7 @@ export async function saveTransactions(pid, txs, fileName) {
   } catch { /* server not running — skip */ }
 }
 
-// Cash wallet: { balances: { THB, USD, EUR… }, shares: { <portfolio id>: % } }
+// Cash wallet: { balances: { THB, USD, EUR… }, shares: { <portfolio id>: { THB: %, USD: % } } }
 export const loadWallet = () => getJSON("/api/wallet", { balances: {}, shares: {} });
 export const saveWallet = w => postJSON("/api/wallet", w);
 export const loadNotes = () => getJSON("/api/notes", {});
