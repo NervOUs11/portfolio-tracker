@@ -1,7 +1,7 @@
 // ---------- Cash wallet ----------
-// All cash is kept in one wallet as plain balances per currency (no history). A portfolio's cash is
-// its share (%) of the wallet: every currency pro rata, so a 40% share holds 40% of the USD, 40% of
-// the THB… What no portfolio is given stays unallocated. Main (all portfolios) shows the whole wallet.
+// All cash is kept in one wallet as plain balances per currency (no history). Each portfolio gets its
+// own share (%) of each currency: shares = { <portfolio id>: { THB: 40, USD: 100 } }. What no portfolio
+// is given stays unallocated. Main (all portfolios) shows the whole wallet.
 
 export const CASH_ID = "__cash__";
 
@@ -46,11 +46,12 @@ export function cashValue(balances, rates, cv) {
 }
 export const oneValue = (c, v, rates, cv) => cashValue({ [c]: v }, rates, cv);
 
-export const sharesTotal = shares => Object.values(shares || {}).reduce((s, v) => s + (+v || 0), 0);
+// % of one currency given out, over every portfolio
+export const sharesTotal = (shares, c) => Object.values(shares || {}).reduce((s, v) => s + (+v?.[c] || 0), 0);
 
-// A portfolio's slice of the wallet: every balance × share %
-export function scaleBalances(balances, pct) {
-  const f = (+pct || 0) / 100, out = {};
-  for (const [c, v] of Object.entries(balances || {})) out[c] = (+v || 0) * f;
+// A portfolio's slice of the wallet: each balance × its share (%) of that currency
+export function scaleBalances(balances, share) {
+  const out = {};
+  for (const [c, v] of Object.entries(balances || {})) out[c] = (+v || 0) * (+share?.[c] || 0) / 100;
   return out;
 }

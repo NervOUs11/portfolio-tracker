@@ -4,7 +4,7 @@ import { fmtPct, plClass, fmtSigned, fmtMoney, CHART_COLORS as C, loadPref, save
 import { ccySym } from "../lib/assets.js";
 import { BENCHMARKS, filterChart, rangeMWR, rangeTWR, monthlyReturns } from "../lib/performance.js";
 import { useAnime } from "../hooks/anime.js";
-import { Card, Icon, InfoTip, SectionHead, Drawer, showTip, hideTip } from "../components/common.jsx";
+import { Card, Icon, InfoTip, SectionHead, ViewTabs, Drawer, showTip, hideTip } from "../components/common.jsx";
 import Select from "../components/Select.jsx";
 import { exportSvgPng, today } from "../lib/exportImage.js";
 
@@ -69,7 +69,12 @@ const TXT = {
   cagr: <>
     <p><b>CAGR</b> = อัตราโตเฉลี่ยต่อปีแบบทบต้น คิดจาก TWR (ตัดผลของการเติม/ถอนเงิน) เทียบกับการถือ QQQ / VOO ช่วงเดียวกัน</p>
     <p>แต่ละแถววัดตั้งแต่จุดเริ่มถึงวันนี้: ตั้งแต่ซื้อครั้งแรก, ตั้งแต่ต้นปีต่าง ๆ และย้อนหลัง 1 / 3 / 5 ปี · แสดงเฉพาะช่วงที่ยาวอย่างน้อย 1 ปี</p>
-    <p>คอลัมน์ "vs" คือส่วนต่างเป็น percentage point ต่อปี (บวก = ชนะดัชนี) · ผลตอบแทนรายปีปฏิทินดูได้ที่คอลัมน์ Year ของ Monthly returns</p>
+    <p>คอลัมน์ "vs" คือส่วนต่างเป็น percentage point ต่อปี (บวก = ชนะดัชนี) · ผลตอบแทนแยกแต่ละปีปฏิทินดูได้ที่ตาราง Yearly returns</p>
+  </>,
+  yearly: <>
+    <p>ผลตอบแทน <b>TWR ของแต่ละปีปฏิทิน</b> (1 ม.ค. – 31 ธ.ค. ตัดผลของการเติม/ถอนเงิน) เทียบกับการถือ QQQ / VOO ในปีเดียวกัน</p>
+    <p>ปีแรกนับจากวันที่ซื้อครั้งแรก และปีปัจจุบันนับถึงวันนี้ (YTD) — ดัชนีนับช่วงเดียวกัน ไม่ได้แปลงเป็นต่อปี</p>
+    <p>คอลัมน์ "vs" คือส่วนต่างเป็น percentage point (บวก = ปีนั้นชนะดัชนี)</p>
   </>,
   whatIf: <p>สมมติว่าทุกครั้งที่คุณซื้อ/ขาย เอาเงินจำนวนเดียวกัน วันเดียวกัน ไปซื้อ/ขาย QQQ หรือ VOO แทน วันนี้จะมีเงินเท่าไร — เทียบแบบ MWR (รวมจังหวะเงิน)</p>,
 };
@@ -77,12 +82,14 @@ const TXT = {
 function PerformanceContent({ P, active }) {
   const money = v => fmtMoney(v, P.base);
   const [guide, setGuide] = useState(false);
+  const [view, setViewState] = useState(() => (loadPref("perfView", "mine") === "vs" ? "vs" : "mine"));
+  const setView = v => { setViewState(v); savePref("perfView", v); };
   const timing = P.mine.mwr != null && P.twrAnnual != null ? P.mine.mwr - P.twrAnnual : null;
 
   const ref = useRef(null);
   useAnime(ref, () => {
     animate("section", { opacity: { from: 0, to: 1 }, y: { from: 16, to: 0 }, duration: 520, ease: "outQuart", delay: stagger(80) });
-  }, [P]);
+  }, [P, view]);
 
   return (
     <div ref={ref}>
@@ -91,61 +98,72 @@ function PerformanceContent({ P, active }) {
         <button type="button" className="guide-btn" onClick={() => setGuide(true)}><Icon.book /> อ่านค่ายังไง?</button>
       </div>
 
-      <section>
-        <div className="panel hero-panel">
-          <ValueChart chart={P.chart} active={active} base={P.base} />
-        </div>
-      </section>
+      <div className="page-tools">
+        <ViewTabs value={view} onChange={setView} label="Performance view" />
+      </div>
 
-      <section>
-        <SectionHead title="Overall returns" sub={`since ${fmtDate(P.since)}`} />
-        <div className="cards cards-4">
-          <Card label="MWR · per year" info={TXT.mwr} infoTitle="MWR · Money-weighted" cls={plClass(P.mine.mwr)}
-            value={P.mine.mwr == null ? null : P.mine.mwr * 100} format={pctFmt} delta="your money's growth" />
-          <Card label="TWR · cumulative" info={TXT.twr} infoTitle="TWR · Time-weighted" cls={plClass(P.twr - 1)}
-            value={(P.twr - 1) * 100} format={pctFmt} delta="strategy only, flows removed" />
-          <Card label="TWR · per year" info={TXT.twrAnn} infoTitle="TWR · Annualized" cls={plClass(P.twrAnnual)}
-            value={P.twrAnnual == null ? null : P.twrAnnual * 100} format={pctFmt} delta="compare with index returns" />
-          <Card label="Timing effect" info={TXT.timing} infoTitle="Timing effect (MWR − TWR)" cls={plClass(timing)}
-            value={timing == null ? null : timing * 100} format={v => (v >= 0 ? "+" : "") + v.toFixed(2) + " pp"}
-            delta={timing == null ? "" : timing >= 0 ? "timing helped" : "timing hurt"} deltaCls={plClass(timing)} />
-        </div>
-      </section>
+      {view === "mine" ? <>
+        <section>
+          <div className="panel hero-panel">
+            <ValueChart chart={P.chart} active={active} base={P.base} />
+          </div>
+        </section>
 
-      <section>
-        <MonthlyHeatmap chart={P.chart} currentYear={P.currentYear} />
-      </section>
+        <section>
+          <SectionHead title="Overall returns" sub={`since ${fmtDate(P.since)}`} />
+          <div className="cards cards-4">
+            <Card label="MWR · per year" info={TXT.mwr} infoTitle="MWR · Money-weighted" cls={plClass(P.mine.mwr)}
+              value={P.mine.mwr == null ? null : P.mine.mwr * 100} format={pctFmt} delta="your money's growth" />
+            <Card label="TWR · cumulative" info={TXT.twr} infoTitle="TWR · Time-weighted" cls={plClass(P.twr - 1)}
+              value={(P.twr - 1) * 100} format={pctFmt} delta="strategy only, flows removed" />
+            <Card label="TWR · per year" info={TXT.twrAnn} infoTitle="TWR · Annualized" cls={plClass(P.twrAnnual)}
+              value={P.twrAnnual == null ? null : P.twrAnnual * 100} format={pctFmt} delta="compare with index returns" />
+            <Card label="Timing effect" info={TXT.timing} infoTitle="Timing effect (MWR − TWR)" cls={plClass(timing)}
+              value={timing == null ? null : timing * 100} format={v => (v >= 0 ? "+" : "") + v.toFixed(2) + " pp"}
+              delta={timing == null ? "" : timing >= 0 ? "timing helped" : "timing hurt"} deltaCls={plClass(timing)} />
+          </div>
+        </section>
 
-      <section>
-        <SectionHead title="CAGR vs benchmarks" sub="annualized, time-weighted" info={TXT.cagr} infoTitle="CAGR · Compound annual growth" />
-        <CagrTable chart={P.chart} />
-      </section>
+        <section>
+          <MonthlyHeatmap chart={P.chart} currentYear={P.currentYear} />
+        </section>
+      </> : <>
+        <section>
+          <SectionHead title="Yearly returns" sub="calendar years, time-weighted (TWR)" info={TXT.yearly} infoTitle="Yearly returns (TWR)" />
+          <YearlyTable P={P} />
+        </section>
 
-      <section>
-        <SectionHead title="What if: same money into QQQ / VOO?" info={TXT.whatIf} infoTitle="What if" />
-        <div className="panel table-wrap">
-          <table>
-            <thead><tr><th className="left">Portfolio</th><th>Net invested</th><th>Value today</th><th>Profit</th><th>Return</th><th>MWR</th><th>Value vs mine</th></tr></thead>
-            <tbody>
-              {[P.mine, ...P.bench].map((r, i) => {
-                const profit = r.value - P.netInvested;
-                const diff = r.value - P.mine.value;
-                return (
-                  <tr key={r.name} className={i === 0 ? "row-mine" : ""}>
-                    <td className="left"><span className="dot" style={{ background: [C.v, C.qqq, C.voo][i] }} /><b className="ticker">{r.name}</b></td>
-                    <td>{money(P.netInvested)}</td>
-                    <td>{money(r.value)}</td>
-                    <td className={plClass(profit)}>{fmtSigned(profit, P.base)}</td>
-                    <td className={plClass(profit)}>{fmtPct(P.netInvested ? profit / P.netInvested * 100 : null)}</td>
-                    <td className={plClass(r.mwr)}>{r.mwr == null ? "–" : fmtPct(r.mwr * 100) + "/yr"}</td>
-                    <td className={i === 0 ? "muted" : plClass(diff)}>{i === 0 ? "—" : fmtSigned(diff, P.base)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+        <section>
+          <SectionHead title="CAGR vs benchmarks" sub="annualized, time-weighted" info={TXT.cagr} infoTitle="CAGR · Compound annual growth" />
+          <CagrTable chart={P.chart} />
+        </section>
+
+        <section>
+          <SectionHead title="What if: same money into QQQ / VOO?" info={TXT.whatIf} infoTitle="What if" />
+          <div className="panel table-wrap">
+            <table>
+              <thead><tr><th className="left">Portfolio</th><th>Net invested</th><th>Value today</th><th>Profit</th><th>Return</th><th>MWR</th><th>Value vs mine</th></tr></thead>
+              <tbody>
+                {[P.mine, ...P.bench].map((r, i) => {
+                  const profit = r.value - P.netInvested;
+                  const diff = r.value - P.mine.value;
+                  return (
+                    <tr key={r.name} className={i === 0 ? "row-mine" : ""}>
+                      <td className="left"><span className="dot" style={{ background: [C.v, C.qqq, C.voo][i] }} /><b className="ticker">{r.name}</b></td>
+                      <td>{money(P.netInvested)}</td>
+                      <td>{money(r.value)}</td>
+                      <td className={plClass(profit)}>{fmtSigned(profit, P.base)}</td>
+                      <td className={plClass(profit)}>{fmtPct(P.netInvested ? profit / P.netInvested * 100 : null)}</td>
+                      <td className={plClass(r.mwr)}>{r.mwr == null ? "–" : fmtPct(r.mwr * 100) + "/yr"}</td>
+                      <td className={i === 0 ? "muted" : plClass(diff)}>{i === 0 ? "—" : fmtSigned(diff, P.base)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </>}
 
       {guide && <Drawer title="อ่านหน้า Performance ยังไง" onClose={() => setGuide(false)}>
         <GuideSection title="กราฟ: MWR vs TWR">{TXT.chartModes}</GuideSection>
@@ -153,11 +171,12 @@ function PerformanceContent({ P, active }) {
         <GuideSection title="TWR · Time-weighted">{TXT.twr}{TXT.twrAnn}</GuideSection>
         <GuideSection title="ดูยังไง?">
           <p>ถ้า <b>MWR สูงกว่า TWR</b> แปลว่าคุณจับจังหวะใส่เงินได้ดี (ใส่เงินก่อนตลาดขึ้น) ถ้าต่ำกว่า แปลว่าจังหวะใส่เงินยังไม่ค่อยดี
-            ส่วน TWR ใช้เทียบกับ benchmark ในตาราง "CAGR vs benchmarks" ได้เลย</p>
+            ส่วน TWR ใช้เทียบกับ benchmark ในตาราง "CAGR vs benchmarks" (หน้าย่อย <b>Vs VOO / QQQ</b>) ได้เลย</p>
         </GuideSection>
         <GuideSection title="Risk">
           <p>Drawdown, volatility, Sharpe / Sortino / Calmar, Beta และ Alpha ย้ายไปอยู่หน้า <b>Risk</b> แล้ว</p>
         </GuideSection>
+        <GuideSection title="Yearly returns">{TXT.yearly}</GuideSection>
         <GuideSection title="CAGR vs benchmarks">{TXT.cagr}</GuideSection>
         <GuideSection title="Monthly returns">{TXT.monthly}</GuideSection>
         <GuideSection title="What if">{TXT.whatIf}</GuideSection>
@@ -173,6 +192,48 @@ function PerformanceContent({ P, active }) {
 const GuideSection = ({ title, children }) => (
   <div className="guide-sec"><h4>{title}</h4>{children}</div>
 );
+
+// Cells shared by the yearly and CAGR tables
+const Bar = ({ v, max }) => v == null ? null : (
+  <span className="ybar"><i className={v >= 0 ? "up" : "down"} style={{ width: Math.min(100, Math.abs(v) / max * 100) + "%" }} /></span>
+);
+const DiffPill = ({ mine, v }) => {
+  const d = v == null || mine == null ? null : mine - v;
+  return d == null ? "–" : <span className={"diff-pill " + plClass(d)}>{pp(d)}</span>;
+};
+
+// ---------- Yearly table: TWR of each calendar year, newest first ----------
+function YearlyTable({ P }) {
+  const ret = f => (f == null ? null : f - 1);
+  const rows = Object.keys(P.yearTWR).sort().reverse().map(y => ({
+    y, mine: ret(P.yearTWR[y]), bench: BENCHMARKS.map(b => ret(P.etfYearTWR[b][y])),
+  }));
+  if (!rows.length) return <div className="panel empty">No returns yet.</div>;
+  const maxAbs = Math.max(0.0001, ...rows.flatMap(r => [r.mine, ...r.bench].map(v => Math.abs(v ?? 0))));
+  const firstYear = P.since.slice(0, 4);
+  return (
+    <div className="panel table-wrap">
+      <table className="year-table">
+        <thead><tr>
+          <th className="left">Year</th><th>My portfolio</th>
+          {BENCHMARKS.map(b => <th key={b}>{b}</th>)}
+          {BENCHMARKS.map(b => <th key={"d" + b}>vs {b}</th>)}
+        </tr></thead>
+        <tbody>
+          {rows.map(({ y, mine, bench }) => (
+            <tr key={y}>
+              <td className="left"><b>{y}</b>{y === P.currentYear && <span className="pf-tag">YTD</span>}
+                {y === firstYear && <div className="cagr-from">from {fmtDate(P.since)}</div>}</td>
+              <td className={plClass(mine)}><div className="ycell"><Bar v={mine} max={maxAbs} />{pct(mine)}</div></td>
+              {bench.map((v, i) => <td key={i} className={plClass(v)}>{pct(v)}</td>)}
+              {bench.map((v, i) => <td key={"d" + i}><DiffPill mine={mine} v={v} /></td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 // ---------- CAGR table: annualized TWR over periods of 1 year or more ----------
 function cagrPeriods(chart) {
@@ -202,9 +263,6 @@ function CagrTable({ chart }) {
   if (!rows.length) return <div className="panel empty">CAGR needs at least one year of history.</div>;
   const val = (s, k) => s[k + "Ann"];
   const maxAbs = Math.max(0.0001, ...rows.flatMap(r => ["mine", "qqq", "voo"].map(k => Math.abs(val(r.s, k) ?? 0))));
-  const Bar = ({ v }) => v == null ? null : (
-    <span className="ybar"><i className={v >= 0 ? "up" : "down"} style={{ width: Math.min(100, Math.abs(v) / maxAbs * 100) + "%" }} /></span>
-  );
   return (
     <div className="panel table-wrap">
       <table className="year-table">
@@ -221,12 +279,9 @@ function CagrTable({ chart }) {
               <tr key={r.key} className={r.key === "all" ? "row-mine" : ""}>
                 <td className="left"><b>{r.label}</b><div className="cagr-from">{fmtDate(r.start)} → today · total {pct(r.s.mine)}</div></td>
                 <td className="muted">{r.s.yrs.toFixed(1)}</td>
-                <td className={plClass(mine)}><div className="ycell"><Bar v={mine} />{pct(mine)}</div></td>
+                <td className={plClass(mine)}><div className="ycell"><Bar v={mine} max={maxAbs} />{pct(mine)}</div></td>
                 {bv.map((v, i) => <td key={i} className={plClass(v)}>{pct(v)}</td>)}
-                {bv.map((v, i) => {
-                  const d = v == null || mine == null ? null : mine - v;
-                  return <td key={"d" + i}>{d == null ? "–" : <span className={"diff-pill " + plClass(d)}>{pp(d)}</span>}</td>;
-                })}
+                {bv.map((v, i) => <td key={"d" + i}><DiffPill mine={mine} v={v} /></td>)}
               </tr>
             );
           })}

@@ -54,7 +54,7 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false);        // "Import CSV" chosen on a portfolio that has data
   const [quotes, setQuotes] = useState({});
   const [quotesAt, setQuotesAt] = useState(null);
-  const [wallet, setWallet] = useState({ balances: {}, shares: {} }); // all cash: balances + each portfolio's %
+  const [wallet, setWallet] = useState({ balances: {}, shares: {} }); // all cash: balances + each portfolio's % of each currency
   const [walletQuotes, setWalletQuotes] = useState({});       // other currencies' THB rates (EURTHB=X…)
   const [usdthb, setUsdthb] = useState(null);                 // THB per 1 USD, live
   const [fx, setFx] = useState({ loading: false, at: null, failed: false }); // state of the live USD/THB fetch
@@ -143,11 +143,11 @@ export default function App() {
   const summary = useMemo(() => computeSummary(txs, holdings, cv), [txs, holdings, cv]);
   const realized = useMemo(() => computeRealized(txs, cv), [txs, cv]);
   const live = Object.keys(quotes).length > 0 && quotesAt != null;
-  // Cash: Main has the whole wallet, a portfolio its share of every currency
+  // Cash: Main has the whole wallet, a portfolio its share of each currency
   const rates = useMemo(() => thbRates(walletQuotes, usdthb), [walletQuotes, usdthb]);
   const cashBalances = useMemo(() => (isAll ? wallet.balances : scaleBalances(wallet.balances, wallet.shares[activeId])),
     [wallet, isAll, activeId]);
-  const cashShare = isAll ? null : +wallet.shares[activeId] || 0;
+  const cashShare = isAll ? null : wallet.shares[activeId] || {};
   const cashBase = cashValue(cashBalances, rates, cv);
   const hasData = !isCash && (txs.length > 0 || manual || isAll);
   const showImport = !!portfolio && (!hasData || importOpen); // dropzone / ticker review instead of the pages

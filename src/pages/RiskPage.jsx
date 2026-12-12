@@ -3,7 +3,7 @@ import { animate, stagger } from "animejs";
 import { fmtPct, plClass, CHART_COLORS as C, loadPref, savePref } from "../lib/portfolio.js";
 import { BENCHMARKS, filterChart, riskMetrics } from "../lib/performance.js";
 import { useAnime } from "../hooks/anime.js";
-import { Card, Icon, SectionHead, Drawer, showTip, hideTip } from "../components/common.jsx";
+import { Card, Icon, SectionHead, ViewTabs, Drawer, showTip, hideTip } from "../components/common.jsx";
 import { PerfGate, fmtDate, pct } from "./PerformancePage.jsx";
 
 const pctFmt = v => fmtPct(v);
@@ -57,6 +57,8 @@ const TXT = {
 
 function RiskContent({ P, active }) {
   const [guide, setGuide] = useState(false);
+  const [view, setViewState] = useState(() => (loadPref("riskView", "mine") === "vs" ? "vs" : "mine"));
+  const setView = v => { setViewState(v); savePref("riskView", v); };
   const [range, setRangeState] = useState(() => loadPref("riskRange", "all"));
   const setRange = r => { setRangeState(r); savePref("riskRange", r); };
   const [bench, setBenchState] = useState(() => (loadPref("riskBench", "VOO") === "QQQ" ? "QQQ" : "VOO"));
@@ -89,11 +91,19 @@ function RiskContent({ P, active }) {
   const ref = useRef(null);
   useAnime(ref, () => {
     animate("section", { opacity: { from: 0, to: 1 }, y: { from: 16, to: 0 }, duration: 520, ease: "outQuart", delay: stagger(80) });
-  }, [P]);
+  }, [P, view]);
 
   const rangeLabel = `${fmtDate(chart[0].d)} – ${fmtDate(chart[chart.length - 1].d)}`;
   if (!M) return <div className="empty">Risk numbers need a few days of history.</div>;
   const ld = M.dd.longest, wd = M.dd.worst;
+  // Shown on both views: Sharpe / Sortino use it on one, Alpha and the table on the other
+  const rfControl = (
+    <label className="risk-opt" title="Annual risk-free rate used by Sharpe, Sortino and Alpha">
+      <span>Risk-free</span>
+      <input type="number" step="0.25" min="0" max="20" value={rfText} onChange={e => onRf(e.target.value)} aria-label="Risk-free rate, % per year" />
+      <span>% / yr</span>
+    </label>
+  );
 
   return (
     <div ref={ref}>
@@ -102,91 +112,93 @@ function RiskContent({ P, active }) {
         <button type="button" className="guide-btn" onClick={() => setGuide(true)}><Icon.book /> อ่านค่ายังไง?</button>
       </div>
 
-      <div className="risk-tools">
+      <div className="page-tools">
+        <ViewTabs value={view} onChange={setView} label="Risk view" />
         <div className="chart-range">
           {ranges.map(([k, l]) => (
             <button key={k} className={"cr-btn" + (curRange === k ? " active" : "")} onClick={() => setRange(k)}>{l}</button>
           ))}
         </div>
-        <div className="risk-opt">
-          <span>Benchmark</span>
-          <div className="chart-range seg-sm">
-            {BENCHMARKS.map(b => (
-              <button key={b} className={"cr-btn" + (bench === b ? " active" : "")} onClick={() => setBench(b)}>{b}</button>
-            ))}
-          </div>
-        </div>
-        <label className="risk-opt" title="Annual risk-free rate used by Sharpe, Sortino and Alpha">
-          <span>Risk-free</span>
-          <input type="number" step="0.25" min="0" max="20" value={rfText} onChange={e => onRf(e.target.value)} aria-label="Risk-free rate, % per year" />
-          <span>% / yr</span>
-        </label>
       </div>
 
-      <section>
-        <SectionHead title="Drawdown" sub="falls from a previous high" info={<>{TXT.maxDD}{TXT.longDD}</>} infoTitle="Drawdown" />
-        <div className="cards cards-3">
-          <Card label="Max drawdown" info={TXT.maxDD} cls={plClass(wd.dd)} value={wd.dd * 100} format={pctFmt}
-            delta={wd.peak ? `${fmtDate(wd.peak)} → ${fmtDate(wd.trough)}` : "no drawdown in this range"} />
-          <Card label="Longest drawdown" info={TXT.longDD} text={ld ? fmtDays(ld.days) : "–"}
-            value={ld ? ld.days : null} format={v => fmtDays(Math.round(v))}
-            delta={ld ? `${fmtDate(ld.peak)} → ${ld.recovered ? fmtDate(ld.end) : "not recovered yet"}` : "no drawdown in this range"}
-            deltaCls={ld && !ld.recovered ? "neg" : ""} />
-          <Card label="Current drawdown" info={TXT.curDD} cls={M.dd.current < 0 ? "neg" : "pos"} value={M.dd.current * 100}
-            format={pctFmt} delta={M.dd.current < -1e-9 ? "below the high" : "at the high"} />
-        </div>
-        <div className="panel">
-          <div className="mini-head">
-            <span>Drawdown from peak</span>
-            {wd.peak && <span className="mini-note">
-              worst {pct(wd.dd)} · {wd.recovered ? `recovered ${fmtDate(wd.recovered)}` : "not recovered yet"}
-            </span>}
+      {view === "mine" ? <>
+        <section>
+          <SectionHead title="Drawdown" sub="falls from a previous high" info={<>{TXT.maxDD}{TXT.longDD}</>} infoTitle="Drawdown" />
+          <div className="cards cards-3">
+            <Card label="Max drawdown" info={TXT.maxDD} cls={plClass(wd.dd)} value={wd.dd * 100} format={pctFmt}
+              delta={wd.peak ? `${fmtDate(wd.peak)} → ${fmtDate(wd.trough)}` : "no drawdown in this range"} />
+            <Card label="Longest drawdown" info={TXT.longDD} text={ld ? fmtDays(ld.days) : "–"}
+              value={ld ? ld.days : null} format={v => fmtDays(Math.round(v))}
+              delta={ld ? `${fmtDate(ld.peak)} → ${ld.recovered ? fmtDate(ld.end) : "not recovered yet"}` : "no drawdown in this range"}
+              deltaCls={ld && !ld.recovered ? "neg" : ""} />
+            <Card label="Current drawdown" info={TXT.curDD} cls={M.dd.current < 0 ? "neg" : "pos"} value={M.dd.current * 100}
+              format={pctFmt} delta={M.dd.current < -1e-9 ? "below the high" : "at the high"} />
           </div>
-          <Underwater series={M.dd.series} longest={ld} active={active} />
-        </div>
-      </section>
+          <div className="panel">
+            <div className="mini-head">
+              <span>Drawdown from peak</span>
+              {wd.peak && <span className="mini-note">
+                worst {pct(wd.dd)} · {wd.recovered ? `recovered ${fmtDate(wd.recovered)}` : "not recovered yet"}
+              </span>}
+            </div>
+            <Underwater series={M.dd.series} longest={ld} active={active} />
+          </div>
+        </section>
 
-      <section>
-        <SectionHead title="Risk-adjusted return" sub={`risk-free ${(rf * 100).toFixed(2)}% / yr`}
-          info={<>{TXT.sharpe}{TXT.sortino}{TXT.calmar}</>} infoTitle="Risk-adjusted return" />
-        <div className="cards cards-3">
-          <Card label="Sharpe ratio" info={TXT.sharpe} cls={plClass(M.sharpe)} value={M.sharpe} format={ratio}
-            delta={grade(M.sharpe, [0.5, 1, 1.5])} />
-          <Card label="Sortino ratio" info={TXT.sortino} cls={plClass(M.sortino)} value={M.sortino} format={ratio}
-            delta={grade(M.sortino, [0.75, 1.5, 2])} />
-          <Card label="Calmar ratio" info={TXT.calmar} cls={plClass(M.calmar)} value={M.calmar} format={ratio}
-            delta={M.cagr == null ? "" : `${pct(M.cagr)} CAGR (TWR) ÷ ${pct(-wd.dd).replace("+", "")} max DD${M.yrs < 1 ? " · < 1 year" : ""}`} />
-        </div>
-      </section>
+        <section>
+          <SectionHead title="Risk-adjusted return" info={<>{TXT.sharpe}{TXT.sortino}{TXT.calmar}</>} infoTitle="Risk-adjusted return">
+            {rfControl}
+          </SectionHead>
+          <div className="cards cards-3">
+            <Card label="Sharpe ratio" info={TXT.sharpe} cls={plClass(M.sharpe)} value={M.sharpe} format={ratio}
+              delta={grade(M.sharpe, [0.5, 1, 1.5])} />
+            <Card label="Sortino ratio" info={TXT.sortino} cls={plClass(M.sortino)} value={M.sortino} format={ratio}
+              delta={grade(M.sortino, [0.75, 1.5, 2])} />
+            <Card label="Calmar ratio" info={TXT.calmar} cls={plClass(M.calmar)} value={M.calmar} format={ratio}
+              delta={M.cagr == null ? "" : `${pct(M.cagr)} CAGR (TWR) ÷ ${pct(-wd.dd).replace("+", "")} max DD${M.yrs < 1 ? " · < 1 year" : ""}`} />
+          </div>
+        </section>
 
-      <section>
-        <SectionHead title={`Versus ${bench}`} sub="from daily returns" info={<>{TXT.beta}{TXT.alpha}</>} infoTitle="Beta & Alpha" />
-        <div className="cards cards-3">
-          <Card label="Beta" info={TXT.beta} value={M.beta} format={ratio}
-            delta={M.beta == null ? "" : M.beta > 1.05 ? `moves more than ${bench}` : M.beta < 0.95 ? `steadier than ${bench}` : `moves about like ${bench}`} />
-          <Card label="Alpha · per year" info={TXT.alpha} cls={plClass(M.alpha)} value={M.alpha == null ? null : M.alpha * 100}
-            format={pctFmt} delta={M.alpha == null ? "" : M.alpha >= 0 ? "beat the risk-adjusted index" : "trailed the risk-adjusted index"}
-            deltaCls={plClass(M.alpha)} />
-          <Card label="Correlation" value={M.corr} format={ratio}
-            delta={M.corr == null ? "" : `R² ${(M.corr ** 2 * 100).toFixed(0)}% explained by ${bench}`} />
-        </div>
-      </section>
+        <section>
+          <SectionHead title="Volatility" info={<>{TXT.vol}{TXT.bestWorst}</>} infoTitle="Volatility" />
+          <div className="cards cards-3">
+            <Card label="Volatility · per year" info={TXT.vol} value={M.vol * 100} format={v => v.toFixed(2) + "%"} />
+            <Card label="Best day" info={TXT.bestWorst} cls="pos" value={M.best ? M.best.r * 100 : null} format={pctFmt}
+              delta={M.best ? fmtDate(M.best.d) : ""} />
+            <Card label="Worst day" info={TXT.bestWorst} cls="neg" value={M.worst ? M.worst.r * 100 : null} format={pctFmt}
+              delta={M.worst ? fmtDate(M.worst.d) : ""} />
+          </div>
+        </section>
+      </> : <>
+        <section>
+          <SectionHead title={`Versus ${bench}`} sub="from daily returns"
+            info={<>{TXT.beta}{TXT.alpha}</>} infoTitle="Beta & Alpha">
+            {rfControl}
+            <div className="risk-opt">
+              <span>Benchmark</span>
+              <div className="chart-range seg-sm">
+                {BENCHMARKS.map(b => (
+                  <button key={b} className={"cr-btn" + (bench === b ? " active" : "")} onClick={() => setBench(b)}>{b}</button>
+                ))}
+              </div>
+            </div>
+          </SectionHead>
+          <div className="cards cards-3">
+            <Card label="Beta" info={TXT.beta} value={M.beta} format={ratio}
+              delta={M.beta == null ? "" : M.beta > 1.05 ? `moves more than ${bench}` : M.beta < 0.95 ? `steadier than ${bench}` : `moves about like ${bench}`} />
+            <Card label="Alpha · per year" info={TXT.alpha} cls={plClass(M.alpha)} value={M.alpha == null ? null : M.alpha * 100}
+              format={pctFmt} delta={M.alpha == null ? "" : M.alpha >= 0 ? "beat the risk-adjusted index" : "trailed the risk-adjusted index"}
+              deltaCls={plClass(M.alpha)} />
+            <Card label="Correlation" value={M.corr} format={ratio}
+              delta={M.corr == null ? "" : `R² ${(M.corr ** 2 * 100).toFixed(0)}% explained by ${bench}`} />
+          </div>
+        </section>
 
-      <section>
-        <SectionHead title="Volatility" info={<>{TXT.vol}{TXT.bestWorst}</>} infoTitle="Volatility" />
-        <div className="cards cards-3">
-          <Card label="Volatility · per year" info={TXT.vol} value={M.vol * 100} format={v => v.toFixed(2) + "%"} />
-          <Card label="Best day" info={TXT.bestWorst} cls="pos" value={M.best ? M.best.r * 100 : null} format={pctFmt}
-            delta={M.best ? fmtDate(M.best.d) : ""} />
-          <Card label="Worst day" info={TXT.bestWorst} cls="neg" value={M.worst ? M.worst.r * 100 : null} format={pctFmt}
-            delta={M.worst ? fmtDate(M.worst.d) : ""} />
-        </div>
-      </section>
-
-      <section>
-        <SectionHead title="Compared with QQQ / VOO" sub="same period, buy & hold" info={TXT.compare} infoTitle="Comparison" />
-        <CompareTable all={all} bench={bench} />
-      </section>
+        <section>
+          <SectionHead title="Compared with QQQ / VOO" sub="same period, buy & hold" info={TXT.compare} infoTitle="Comparison" />
+          <CompareTable all={all} bench={bench} />
+        </section>
+      </>}
 
       {guide && <Drawer title="อ่านหน้า Risk ยังไง" onClose={() => setGuide(false)}>
         <GuideSection title="Drawdown">{TXT.maxDD}{TXT.longDD}{TXT.curDD}</GuideSection>

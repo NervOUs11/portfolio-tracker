@@ -109,6 +109,19 @@ export function SectionHead({ title, info, infoTitle, children, sub }) {
   );
 }
 
+const PAGE_VIEWS = [["mine", "My portfolio"], ["vs", "Vs VOO / QQQ"]];
+/** Switch between a page's two views: the portfolio itself, or it against the benchmarks ("mine" | "vs"). */
+export function ViewTabs({ value, onChange, label }) {
+  return (
+    <div className="chart-range" role="tablist" aria-label={label}>
+      {PAGE_VIEWS.map(([k, l]) => (
+        <button key={k} type="button" role="tab" aria-selected={value === k}
+          className={"cr-btn" + (value === k ? " active" : "")} onClick={() => onChange(k)}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
 /** Slide-over panel from the right (the long-form guide). Render only while open. */
 export function Drawer({ title, onClose, children, className = "" }) {
   useEffect(() => {
