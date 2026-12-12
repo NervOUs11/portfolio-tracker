@@ -1,8 +1,15 @@
-import { useLayoutEffect, useRef } from "react";
+import { useRef } from "react";
 import { animate, stagger } from "animejs";
 import { Icon } from "./common.jsx";
-import { useAnime, REDUCED_MOTION } from "../hooks/anime.js";
+import { useAnime } from "../hooks/anime.js";
 import { CASH_ID } from "../lib/wallet.js";
+import { useSelectionPill } from "../hooks/selectionPill.js";
+import PixelDust, { DUST_GREEN, DUST_YELLOW, DUST_EMBER } from "./PixelDust.jsx";
+
+// Highlight colours: `rgb` tints the pill (CSS --pill), `dust` colours its pixels
+const SKIN_PORTFOLIO = { rgb: "48,209,88", dust: DUST_GREEN };
+const SKIN_CASH = { rgb: "255,214,10", dust: DUST_YELLOW };
+const SKIN_TAB = { rgb: "255,90,54", dust: DUST_EMBER };
 
 export const TABS = [
   { id: "tab-activity", label: "Activity", icon: Icon.activity, group: "Overview" },
@@ -31,18 +38,12 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
     });
   }, []);
 
-  // Selection pill glides from the previous item to the active one (anime.js elastic ease).
-  // Not scope-reverted on change: it must start from where it currently is.
-  useLayoutEffect(() => {
-    const btn = navRef.current?.querySelector(`.tab-btn[data-tab="${tab}"]`);
-    const pill = pillRef.current;
-    if (!btn || !pill) return;
-    const to = { x: btn.offsetLeft, y: btn.offsetTop, width: btn.offsetWidth, height: btn.offsetHeight };
-    const first = pill.dataset.placed !== "1";
-    pill.dataset.placed = "1";
-    const anim = animate(pill, { ...to, duration: first || REDUCED_MOTION ? 0 : 560, ease: "outElastic(1, .8)" });
-    return () => anim.pause();
-  }, [tab, hasData]);
+  // Selection highlights: move between items with a pixel wipe
+  useSelectionPill(navRef, pillRef, `.tab-btn[data-tab="${tab}"]`, SKIN_TAB, [tab, hasData]);
+  const pfRef = useRef(null);
+  const pfPillRef = useRef(null);
+  const pfSkin = activeId === CASH_ID ? SKIN_CASH : SKIN_PORTFOLIO;
+  useSelectionPill(pfRef, pfPillRef, ".pf-item.active", pfSkin, [activeId, portfolios.length]);
 
   let lastGroup = null;
   return (
@@ -54,8 +55,9 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
           <div className="brand-sub">Stocks · ETFs · Thai funds · Crypto</div>
         </div>
       </div>
-      <div className="pf-section">
+      <div className="pf-section" ref={pfRef}>
         <div className="nav-label">Portfolios</div>
+        <div className="sel-pill" ref={pfPillRef} style={{ "--pill": pfSkin.rgb }}><PixelDust palette={pfSkin.dust} /></div>
         <div className={"pf-item pf-all" + (activeId === ALL_ID ? " active" : "")}>
           <button className="pf-btn" onClick={() => onSelect(ALL_ID)} title="Every portfolio combined">
             <span className="pf-dot" /><span className="pf-name">Main</span>
@@ -84,7 +86,7 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
         <button className="side-action pf-new" onClick={onCreate}><Icon.plus /><span>New portfolio</span></button>
       </div>
       <nav className="nav" ref={navRef} style={cashMode ? { display: "none" } : undefined}>
-        {hasData && <div className="nav-pill" ref={pillRef} />}
+        {hasData && <div className="sel-pill" ref={pillRef} style={{ "--pill": SKIN_TAB.rgb }}><PixelDust palette={SKIN_TAB.dust} /></div>}
         {TABS.map(t => {
           const label = t.group !== lastGroup ? <div className="nav-label" key={"g-" + t.group}>{t.group}</div> : null;
           lastGroup = t.group;
