@@ -63,12 +63,17 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .brand-sub { font-size: 11px; color: var(--muted); }
 
 .nav { display: flex; flex-direction: column; gap: 2px; position: relative; }
-/* Selection pill: positioned + resized by anime.js under the active item */
-.nav-pill {
-  position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0;
-  background: var(--accent); border-radius: var(--radius-sm);
-  box-shadow: 0 4px 14px rgba(10,132,255,.35);
+/* Selection highlight under the active tab / portfolio: placed and animated by hooks/selectionPill.js,
+   coloured by --pill (r,g,b) */
+.sel-pill {
+  position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0; pointer-events: none;
+  border-radius: var(--radius-sm); overflow: hidden;
+  background: linear-gradient(90deg, rgba(var(--pill),.14), rgba(255,255,255,.06) 70%);
+  box-shadow: inset 2px 0 0 rgb(var(--pill));
 }
+.pill-wipe { position: absolute; left: 0; z-index: 0; pointer-events: none; }
+/* Pixel dust canvas (PixelDust.jsx): fills its positioned parent */
+.pixel-dust { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; image-rendering: pixelated; }
 .nav-label {
   font-size: 11px; font-weight: 600; color: var(--faint);
   padding: 14px 10px 6px; letter-spacing: .02em;
@@ -84,7 +89,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .tab-btn .sf { width: 18px; height: 18px; color: var(--accent); flex: none; }
 .tab-btn:hover { background: rgba(255,255,255,.06); }
 .tab-btn.active, .tab-btn.active:hover { background: transparent; color: #fff; }
-.tab-btn.active .sf { color: #fff; transition: color .2s; }
+.tab-btn.active .sf { color: #FF5A36; transition: color .2s; }
 .app:not(.has-data) .tab-btn { opacity: .35; pointer-events: none; }
 .app:not(.has-data) .tab-btn.active { color: var(--text); }
 .app:not(.has-data) .tab-btn.active .sf { color: var(--accent); }
@@ -577,10 +582,10 @@ table tfoot td { border-top: 1px solid var(--border); padding-top: 10px; }
 .donut-svg { overflow: visible; }
 
 /* ============ Portfolios (sidebar) + currency switch ============ */
-.pf-section { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--hairline); }
-.pf-item { display: flex; align-items: center; gap: 2px; border-radius: var(--radius-sm); }
+.pf-section { position: relative; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--hairline); }
+.pf-item { position: relative; z-index: 1; display: flex; align-items: center; gap: 2px; border-radius: var(--radius-sm); }
 .pf-item:hover { background: rgba(255,255,255,.06); }
-.pf-item.active { background: rgba(255,255,255,.1); }
+.pf-item.active, .pf-item.active:hover { background: transparent; }
 .pf-btn {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px;
   background: transparent; border: none; padding: 7px 10px; font-size: 13.5px; font-weight: 500;
