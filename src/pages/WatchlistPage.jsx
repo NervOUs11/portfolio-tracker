@@ -120,7 +120,7 @@ export default function WatchlistPage({ active, holdings, notes, setNotes, refre
             </tbody>
           </table>
         </div>
-        <Hint style={{ fontSize: 12, marginTop: 10 }}>
+        <Hint style={{ fontSize: "calc(12px * var(--fs))", marginTop: 10 }}>
           Prices are in each asset's own currency. Live prices: Yahoo Finance (stocks, ETFs, crypto) and Finnomena (Thai fund NAV).
         </Hint>
       </div>

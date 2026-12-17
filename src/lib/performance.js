@@ -279,6 +279,32 @@ export function dailyReturns(chart, subject = "mine") {
   });
 }
 
+const FLAT = 5e-5; // a move that shows as 0.00%
+
+/**
+ * Runs of consecutive up / down days. A flat day (market holiday for everything held, 0.00%) neither
+ * extends nor breaks a run. `rets` should not include the first purchase day: it has no previous close.
+ * → { current, up, down, days }: the latest run and the longest of each kind (most recent one on a tie),
+ *   each { dir: 1 | -1, days, from, to, ret } or null; and per day { d, r, dir, n } where n is how
+ *   many days its run had lasted by then (0 on a flat day).
+ */
+export function streakStats(rets) {
+  let current = null, up = null, down = null;
+  const days = [];
+  for (const { d, r } of rets) {
+    const dir = dayDir(r);
+    if (!dir) { days.push({ d, r, dir, n: 0 }); continue; }
+    if (current?.dir === dir) { current.days++; current.to = d; current.ret = (1 + current.ret) * (1 + r) - 1; }
+    else current = { dir, days: 1, from: d, to: d, ret: r };
+    days.push({ d, r, dir, n: current.days });
+    if (dir > 0) { if (!up || current.days >= up.days) up = current; }
+    else if (!down || current.days >= down.days) down = current;
+  }
+  return { current, up, down, days };
+}
+/** 1 = up day, -1 = down day, 0 = flat */
+const dayDir = r => (r >= FLAT ? 1 : r <= -FLAT ? -1 : 0);
+
 /** Drawdown walk over daily returns: underwater series, deepest drop, longest time below a peak. */
 export function drawdownStats(rets) {
   let idx = 1, peak = 1, peakD = rets[0]?.d, cur = null;

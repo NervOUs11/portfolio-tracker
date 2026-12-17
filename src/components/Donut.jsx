@@ -3,6 +3,8 @@ import { animate, stagger } from "animejs";
 import { fmtUSD } from "../lib/portfolio.js";
 import { useAnime } from "../hooks/anime.js";
 import { CountUp } from "./common.jsx";
+import PieSlices, { TargetRing } from "./PieRing.jsx";
+import { useChartStyle } from "../lib/chartStyle.js";
 
 const DRIFT_WARN = 5; // percentage points off target before a row is flagged
 
@@ -23,7 +25,7 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
   const all = items.slice().sort((a, b) => (off.has(a.name) - off.has(b.name)) || ((b.value || 0) - (a.value || 0)));
   const shown = all.filter(p => !off.has(p.name) && p.value > 0);
   const total = shown.reduce((s, p) => s + p.value, 0);
-  const R = 15.9155, C = 100; // circumference = 100 → percent-based dasharray
+  const styleId = useChartStyle();
   let offset = 25;
   const slices = shown.map(p => {
     const pct = p.value / total * 100;
@@ -67,12 +69,12 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
   const ref = useRef(null);
   const sig = slices.map(s => s.name + ":" + s.pct.toFixed(3)).join("|");
   useAnime(ref, () => {
-    animate(".slice", {
-      strokeDasharray: { from: "0 100" }, duration: 700, ease: "outCubic", delay: stagger(90),
-    });
+    // Pixel slices appear one after the other; the rings' slices sweep in
+    if (styleId === "pixel") animate(".slice", { opacity: { from: 0 }, duration: 300, ease: "outQuad", delay: stagger(70) });
+    else animate(".slice", { strokeDasharray: { from: "0 100" }, duration: 700, ease: "outCubic", delay: stagger(90) });
     animate(".donut-svg", { rotate: { from: -40, to: 0 }, scale: { from: 0.9, to: 1 }, duration: 900, ease: "outQuart" });
     animate(".dl-row", { opacity: { from: 0, to: 1 }, y: { from: 6, to: 0 }, duration: 380, delay: stagger(25, { start: 150 }) });
-  }, [sig], active && total > 0);
+  }, [sig, styleId], active && total > 0);
 
   if (!items.length) return <div className="empty">{emptyText}</div>;
   const canToggle = !!onToggle && !edit;
@@ -96,17 +98,8 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
       </div>
       <div className="donut-center">
         <svg id={id} className="donut-svg" width="240" height="240" viewBox="0 0 42 42" onMouseLeave={() => setHi(null)}>
-          {tRing.map(t => (
-            <circle key={"t" + t.name} className="tring" cx="21" cy="21" r="19.4" fill="transparent" stroke={t.color}
-              strokeDasharray={`${Math.max(t.pct - 0.4, 0.1)} ${C - Math.max(t.pct - 0.4, 0.1)}`} strokeDashoffset={t.offset}
-              pathLength="100" />
-          ))}
-          {total > 0 && slices.map(s => (
-            <circle key={s.name} className={"slice" + (hi && hi !== s.name ? " dim" : "") + (hi === s.name ? " hi" : "")}
-              cx="21" cy="21" r={R} fill="transparent" stroke={s.color}
-              strokeDasharray={`${s.pct} ${C - s.pct}`} strokeDashoffset={s.offset}
-              onMouseEnter={() => setHi(s.name)} />
-          ))}
+          <TargetRing styleId={styleId} items={tRing} />
+          {total > 0 && <PieSlices styleId={styleId} slices={slices} hi={hi} onHover={setHi} />}
           {total > 0 ? (
             <>
               <text x="21" y="20.4" textAnchor="middle" className="donut-total">

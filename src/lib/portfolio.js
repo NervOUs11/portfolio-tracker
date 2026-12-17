@@ -23,7 +23,7 @@ export const CASH_COLOR = "#FFD60A";
 export const UNTAGGED_COLOR = "#8E8E93";
 export const CHART_COLORS = {
   v: "#0A84FF", inv: "rgba(235,235,245,.45)", qqq: "#FF9F0A", voo: "#30D158",
-  grid: "rgba(84,84,88,.45)", axis: "rgba(235,235,245,.5)",
+  grid: "rgba(235,235,245,.14)", axis: "rgba(235,235,245,.5)",
   cursor: "rgba(235,235,245,.35)", dotStroke: "#1C1C1E",
 };
 

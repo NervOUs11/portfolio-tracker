@@ -52,10 +52,10 @@ Performance tab are written in Thai.
 - **Summary cards** (always visible): current value, **Net invested** (buys − sells),
   and unrealized P/L in $ and %
 - **Apple-style dark UI** — left sidebar navigation (Activity / Holdings / Performance /
-  Simulate), SF system font, rounded cards, segmented controls, Apple system colors
+  Simulate), rounded cards, segmented controls, Apple system colors
 - **Motion (anime.js)** — page transitions, count-up summary numbers, donut slices that
   sweep in, chart lines that draw left → right, cascading table rows, a rippling
-  heatmap, and an elastic selection pill in the sidebar. Respects the OS
+  heatmap, and a selection highlight in the sidebar (its animation is set in Settings). Respects the OS
   "Reduce motion" setting.
 
 ### Activity tab
@@ -93,6 +93,9 @@ Performance tab are written in Thai.
   saved to `data/tag.json`; drive the "Allocation by tag" chart
 
 ### Performance tab
+- **Streak** — how many trading days in a row the portfolio has closed up or down, with a picture that levels up each day, the
+  last 7 sessions, and the longest up and down streaks. From daily TWR returns, so deposits and
+  withdrawals don't count; flat days (0.00%) neither extend nor break a streak
 - **Portfolio value over time** — line chart of your portfolio vs Net invested vs
   mirrored QQQ/VOO, with a range selector (All / YTD / 6M / 3M / specific year),
   hover cursor + dots, and a day/month/year x-axis. The **PNG** button saves the chart, with a legend
@@ -110,14 +113,32 @@ Performance tab are written in Thai.
 
 ### Simulate tab
 Position-sizing calculator with two modes (toggle at the top):
-- **New buy → weight** — enter ticker + price + shares (or Total paid) + fee; see the
-  resulting portfolio weight and a full before/after dilution table
-- **Target weight → buy** — enter ticker + target % + price + fee; it solves how many
-  shares / dollars you need to buy to hit that weight
-- **Fee** input toggles between **% or $**; **Invested + Fee = Total paid** is shown
-- Purchases are **funded from your cash** — cash drops by Total paid, the portfolio
-  total only changes by the fee. If the buy exceeds your cash, it warns how much more
-  you'd need.
+- **New buy or sell → weight** — per row: Buy or Sell, ticker + price + shares (or the total) + fee; see
+  the trades, the cash left and a full before/after weight table. For a sell the total is what you
+  receive after the fee; it can't exceed the shares you hold ("all" fills them in)
+- **Target weight → trades** — enter ticker + target % + price + fee; it solves how many
+  shares / dollars you need to buy or sell to hit that weight
+- **Fee** input toggles between **% or $**; a buy's total includes it, a sell's total is after it
+- Trades **settle through your cash** — buys are paid from it and sells go back into it, so the portfolio
+  total only changes by the fee (and by the difference when you sell at another price than the live
+  one). If the cash isn't enough, it warns how much more you'd need.
+
+### Settings (sidebar)
+Opens a drawer next to the app; every change applies and is saved at once.
+- **Sidebar** — for the selected portfolio and the selected menu item separately: a color (eight presets or
+  custom; Cash stays yellow) and a style (tint, solid, outline, glow, line, glass). How the highlight moves when
+  switching (pixel wipe, slide, stretch, bounce, fade, none) and its effect at rest (pixel dust, shine, breathe,
+  none). Also the sidebar's surface
+- **Cards** — the surface of every card: solid (default), clear, frosted, liquid, satin, smoked, amber, pearl,
+  obsidian, chrome or aluminium. All stay dark; the glass ones add a soft glow behind the page
+- **Text** — font size from 85% to 130% (chart labels keep their size) and nine fonts, loaded from Google Fonts when
+  needed (Pixelify Sans has no Thai letters, so Thai uses the system font)
+- **Charts** — one chart style for every chart in the app (allocation, portfolio value, drawdown, ticker prices,
+  dividends, goals, heatmaps and progress bars): classic, thin, bold, rounded or pixel. On long ranges pixel draws
+  one closing value per few days, and benchmarks as smaller pixels on top; tooltips still read every day
+- **Streak** — five pixel-art themes (Fire/Water, Sky/Deep sea, Growth/Decay, Riches/Broke, Bull/Bear), chosen
+  separately for up and down days. Each has 7 levels: one more day in a row moves to the next level, 7 days
+  and more stay on the last. The sprites are in `src/lib/streakSprites.js`
 
 ### Backup & export (sidebar)
 - **Full backup** — one `.json` file with every portfolio, transaction, the cash wallet, notes, tags,
@@ -136,7 +157,7 @@ Position-sizing calculator with two modes (toggle at the top):
 - Allocation targets → `data/targets.json` (`{ <portfolio id>: { ticker, type, tag } }`)
 - Historical price series (incl. `THB=X` and fund NAVs) → cached in `data/history_cache/` for 12 hours
 - Thai fund code → id index → `data/fund-list.json` (refreshed daily)
-- UI preferences (column order & sort, pie/tag filters, chart range, sim mode,
+- UI preferences (everything in Settings, column order & sort, pie/tag filters, chart range, sim mode,
   active tab, active portfolio) are remembered in the browser via localStorage
 
 ## Getting started
@@ -249,9 +270,9 @@ portfolio-tracker/
 │   ├── main.jsx, App.jsx        # app state, data loading, page switching
 │   ├── styles.css               # Apple-style dark theme
 │   ├── hooks/anime.js           # anime.js + React glue (useAnime, useCountUp)
-│   ├── components/              # Sidebar, Dropzone, Donut, shared bits (icons, cards…)
+│   ├── components/              # Sidebar, Settings, chart shapes, Dropzone, shared bits (icons, cards…)
 │   ├── pages/                   # Activity, Holdings, Performance, Simulate
-│   └── lib/                     # pure logic: CSV parsing, assets & FX, portfolio, performance, simulator, API
+│   └── lib/                     # CSV parsing, assets & FX, portfolio, performance, simulator, API, appearance settings
 ├── server.js           # Express server: API + Vite (dev) or dist/ (prod)
 ├── data/               # portfolios, notes, tags, price cache — gitignored
 │   ├── portfolios.json
@@ -318,7 +339,7 @@ The Express server ([server.js](server.js)) exposes:
 - **Dividends** = shares held on each ex-dividend date × dividend per share (from Yahoo
   history); shown separately because the return figures already include dividends via
   adjusted prices
-- **Simulator** funds a buy from cash: cash drops by Total paid, so the portfolio total
+- **Simulator** settles buys and sells through cash, so the portfolio total
   only shrinks by the fee (or grows by any shortfall you'd have to add). Target-weight
   mode solves the required buy by bisection.
 

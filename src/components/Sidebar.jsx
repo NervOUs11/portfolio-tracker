@@ -1,15 +1,14 @@
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { animate, stagger } from "animejs";
 import { Icon } from "./common.jsx";
 import { useAnime } from "../hooks/anime.js";
 import { CASH_ID } from "../lib/wallet.js";
+import { skinOf } from "../lib/appearance.js";
 import { useSelectionPill } from "../hooks/selectionPill.js";
-import PixelDust, { DUST_GREEN, DUST_YELLOW, DUST_EMBER } from "./PixelDust.jsx";
+import PixelDust, { DUST_YELLOW } from "./PixelDust.jsx";
 
 // Highlight colours: `rgb` tints the pill (CSS --pill), `dust` colours its pixels
-const SKIN_PORTFOLIO = { rgb: "48,209,88", dust: DUST_GREEN };
-const SKIN_CASH = { rgb: "255,214,10", dust: DUST_YELLOW };
-const SKIN_TAB = { rgb: "255,90,54", dust: DUST_EMBER };
+const SKIN_CASH = { rgb: "255,214,10", on: "#000000", dust: DUST_YELLOW };
 
 export const TABS = [
   { id: "tab-activity", label: "Activity", icon: Icon.activity, group: "Overview" },
@@ -25,7 +24,9 @@ export const TABS = [
 export const ALL_ID = "__all__"; // "Main": every portfolio combined
 
 export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefresh, onReset,
-  portfolios, activeId, onSelect, onCreate, onRename, onDelete, onBackup, cashMode = false }) {
+  portfolios, activeId, onSelect, onCreate, onRename, onDelete, onBackup, onSettings, look, cashMode = false }) {
+  const portfolioSkin = useMemo(() => ({ ...skinOf(look.pfColor), look: look.pfLook }), [look.pfColor, look.pfLook]);
+  const tabSkin = useMemo(() => ({ ...skinOf(look.tabColor), look: look.tabLook }), [look.tabColor, look.tabLook]);
   const navRef = useRef(null);
   const pillRef = useRef(null);
   const ref = useRef(null);
@@ -38,16 +39,17 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
     });
   }, []);
 
-  // Selection highlights: move between items with a pixel wipe
-  useSelectionPill(navRef, pillRef, `.tab-btn[data-tab="${tab}"]`, SKIN_TAB, [tab, hasData]);
+  // Selection highlights: how they move and what they do at rest is chosen in Settings
+  useSelectionPill(navRef, pillRef, `.tab-btn[data-tab="${tab}"]`, tabSkin, [tab, hasData, tabSkin], look.move);
   const pfRef = useRef(null);
   const pfPillRef = useRef(null);
-  const pfSkin = activeId === CASH_ID ? SKIN_CASH : SKIN_PORTFOLIO;
-  useSelectionPill(pfRef, pfPillRef, ".pf-item.active", pfSkin, [activeId, portfolios.length]);
+  const pfSkin = useMemo(() => (activeId === CASH_ID ? { ...SKIN_CASH, look: look.pfLook } : portfolioSkin), [activeId === CASH_ID, portfolioSkin]);
+  useSelectionPill(pfRef, pfPillRef, ".pf-item.active", pfSkin, [activeId, portfolios.length, pfSkin], look.move);
 
+  const settings = <button className="side-action" onClick={onSettings} title="Settings"><Icon.settings /><span>Settings</span></button>;
   let lastGroup = null;
   return (
-    <aside className="sidebar" ref={ref}>
+    <aside className="sidebar" ref={ref} data-card={look.sideMaterial}>
       <div className="brand">
         <div className="brand-icon"><Icon.logo /></div>
         <div className="brand-text">
@@ -55,9 +57,9 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
           <div className="brand-sub">Stocks · ETFs · Thai funds · Crypto</div>
         </div>
       </div>
-      <div className="pf-section" ref={pfRef}>
+      <div className="pf-section" ref={pfRef} data-look={look.pfLook} style={{ "--pf": portfolioSkin.rgb, "--on": pfSkin.on }}>
         <div className="nav-label">Portfolios</div>
-        <div className="sel-pill" ref={pfPillRef} style={{ "--pill": pfSkin.rgb }}><PixelDust palette={pfSkin.dust} /></div>
+        <div className="sel-pill" ref={pfPillRef} data-look={look.pfLook} data-fx={look.idleFx} style={{ "--pill": pfSkin.rgb }}>{look.idleFx === "dust" && <PixelDust palette={pfSkin.dust} />}</div>
         <div className={"pf-item pf-all" + (activeId === ALL_ID ? " active" : "")}>
           <button className="pf-btn" onClick={() => onSelect(ALL_ID)} title="Every portfolio combined">
             <span className="pf-dot" /><span className="pf-name">Main</span>
@@ -85,8 +87,8 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
         })}
         <button className="side-action pf-new" onClick={onCreate}><Icon.plus /><span>New portfolio</span></button>
       </div>
-      <nav className="nav" ref={navRef} style={cashMode ? { display: "none" } : undefined}>
-        {hasData && <div className="sel-pill" ref={pillRef} style={{ "--pill": SKIN_TAB.rgb }}><PixelDust palette={SKIN_TAB.dust} /></div>}
+      <nav className="nav" ref={navRef} data-look={look.tabLook} style={{ "--tab": look.tabColor, "--on": tabSkin.on, display: cashMode ? "none" : undefined }}>
+        {hasData && <div className="sel-pill" ref={pillRef} data-look={look.tabLook} data-fx={look.idleFx} style={{ "--pill": tabSkin.rgb }}>{look.idleFx === "dust" && <PixelDust palette={tabSkin.dust} />}</div>}
         {TABS.map(t => {
           const label = t.group !== lastGroup ? <div className="nav-label" key={"g-" + t.group}>{t.group}</div> : null;
           lastGroup = t.group;
@@ -98,9 +100,10 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
             </button>];
         })}
       </nav>
-      {!hasData && onBackup && (
+      {!hasData && (
         <div className="sidebar-foot">
-          <button className="side-action" onClick={onBackup}><Icon.backup /><span>Backup & export</span></button>
+          {onBackup && <button className="side-action" onClick={onBackup}><Icon.backup /><span>Backup & export</span></button>}
+          {settings}
         </div>
       )}
       {hasData && (
@@ -108,6 +111,7 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
           <button className="side-action" onClick={onRefresh}><Icon.refresh /><span>Refresh prices</span></button>
           {onBackup && <button className="side-action" onClick={onBackup}><Icon.backup /><span>Backup & export</span></button>}
           {onReset && <button className="side-action" onClick={onReset}><Icon.upload /><span>Add a CSV to this portfolio</span></button>}
+          {settings}
           <div id="priceStatus" className={live ? "pos" : ""}>
             {live
               ? "Live prices (Yahoo Finance · Thai funds: Finnomena) · updated " + quotesAt.toLocaleTimeString()

@@ -7,7 +7,6 @@ import { REDUCED_MOTION } from "../hooks/anime.js";
 
 export const DUST_GREEN = ["#30D158", "#7CF29A", "#C9FFD6", "#FFFFFF"];
 export const DUST_YELLOW = ["#FFD60A", "#FFE866", "#FFF6C2", "#FFFFFF"];
-export const DUST_EMBER = ["#FF5A36", "#FF8A5C", "#FFD2BF", "#FFFFFF"];
 
 const GRID = 2; // positions snap to a 2px grid so pixels stay crisp
 

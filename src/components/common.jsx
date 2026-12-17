@@ -15,6 +15,7 @@ export const Icon = {
   performance: () => <Svg><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></Svg>,
   risk: () => <Svg><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z" /><path d="M8 13l2.5-2.5 2 2L16 9" /></Svg>,
   simulate: () => <Svg><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></Svg>,
+  settings: () => <Svg><path d="M5 3v3M5 10v11M12 3v12M12 19v2M19 3v9M19 16v5" /><circle cx="5" cy="8" r="2" /><circle cx="12" cy="17" r="2" /><circle cx="19" cy="14" r="2" /></Svg>,
   goal: () => <Svg><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1.2" /></Svg>,
   plus: () => <Svg><path d="M12 5v14M5 12h14" /></Svg>,
   refresh: () => <Svg><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></Svg>,
@@ -175,7 +176,7 @@ export function SaveButton({ id, label, onSave, className }) {
 }
 
 export const Hint = ({ children, style }) => (
-  <div className="hint" style={{ color: "var(--muted)", fontSize: 13, marginTop: 8, ...style }}>{children}</div>
+  <div className="hint" style={{ color: "var(--muted)", fontSize: "calc(13px * var(--fs))", marginTop: 8, ...style }}>{children}</div>
 );
 
 // ---------- Shared floating tooltip (one element for heatmap + chart) ----------

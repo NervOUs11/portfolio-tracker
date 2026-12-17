@@ -21,6 +21,9 @@ import WatchlistPage from "./pages/WatchlistPage.jsx";
 import TickerDrawer from "./components/TickerDrawer.jsx";
 import BackupDialog from "./components/BackupDialog.jsx";
 import SimulatePage from "./pages/SimulatePage.jsx";
+import SettingsDrawer from "./components/SettingsDrawer.jsx";
+import { loadAppearance, saveChoice, applyAppearance } from "./lib/appearance.js";
+import { ChartStyleContext } from "./lib/chartStyle.js";
 import GoalsPage from "./pages/GoalsPage.jsx";
 import CashPage from "./pages/CashPage.jsx";
 import { CASH_ID, EXTRA_RATE_SYMBOLS, thbRates, cashValue, scaleBalances } from "./lib/wallet.js";
@@ -73,6 +76,12 @@ export default function App() {
     return TABS.some(x => x.id === t) ? t : "tab-activity";
   });
   const setTab = useCallback(t => { setTabState(t); savePref("activeTab", t); }, []);
+
+  const [look, setLook] = useState(loadAppearance); // colours, fonts, materials, chart styles… (Settings)
+  const changeLook = useCallback((k, value) => { setLook(l => ({ ...l, [k]: value })); saveChoice(k, value); }, []);
+  useLayoutEffect(() => applyAppearance(look), [look]);
+  const [settingsTab, setSettingsTab] = useState(null); // open Settings on this tab; null = closed
+  const closeSettings = useCallback(() => setSettingsTab(null), []);
 
   // Live USD/THB (Yahoo THB=X): on load, on "Refresh prices" and from the rate button in the header.
   // A failed fetch keeps the last rate.
@@ -320,8 +329,9 @@ export default function App() {
   const pageTitle = TABS.find(t => t.id === tab)?.label;
 
   return (
+    <ChartStyleContext.Provider value={look.chart}>
     <div className={"app" + (hasData ? " has-data" : "")}>
-      <Sidebar onBackup={() => setBackupOpen(true)} tab={tab} setTab={setTab} hasData={hasData} live={live} quotesAt={quotesAt}
+      <Sidebar onBackup={() => setBackupOpen(true)} onSettings={() => setSettingsTab("sidebar")} look={look} tab={tab} setTab={setTab} hasData={hasData} live={live} quotesAt={quotesAt}
         onRefresh={refresh} onReset={isAll || isCash ? null : openImport} cashMode={isCash}
         portfolios={portfolios} activeId={activeId} onSelect={setActiveId}
         onCreate={() => setPfDialog("create")}
@@ -426,7 +436,7 @@ export default function App() {
                   targets={targets[activeId] || {}} onSaveTargets={async (kind, t) => setTargets(await api.saveTargets(activeId, kind, t))} />
               </div>
               <div className={"tab-page" + (tab === "tab-performance" ? " active" : "")} ref={el => (pageRefs.current["tab-performance"] = el)}>
-                <PerformancePage active={tab === "tab-performance"} perf={perf} />
+                <PerformancePage active={tab === "tab-performance"} perf={perf} streakStyle={look.streak} onStyle={() => setSettingsTab("streak")} />
               </div>
               <div className={"tab-page" + (tab === "tab-risk" ? " active" : "")} ref={el => (pageRefs.current["tab-risk"] = el)}>
                 <RiskPage active={tab === "tab-risk"} perf={perf} />
@@ -449,6 +459,9 @@ export default function App() {
           )}
         </div>
       </main>
+      {settingsTab && (
+        <SettingsDrawer onClose={closeSettings} tab={settingsTab} setTab={setSettingsTab} look={look} onChange={changeLook} />
+      )}
       {backupOpen && (
         <BackupDialog onClose={() => setBackupOpen(false)} txs={txs} portfolios={portfolios} isAll={activeId === ALL_ID}
           viewName={activeId === ALL_ID ? "Main" : portfolio?.name || "portfolio"} />
@@ -458,5 +471,6 @@ export default function App() {
           txs={txs} holdings={holdings} realized={realized} notes={notes} tags={tags} base={base} />
       )}
     </div>
+    </ChartStyleContext.Provider>
   );
 }

@@ -6,6 +6,8 @@ import {
   newGoal, monthsUntil, monthLabel, futureValue, projectPath, requiredMonthly, monthsToReach,
   requiredReturn, fmtMonths, MAX_MONTHS,
 } from "../lib/goals.js";
+import { useChartStyle } from "../lib/chartStyle.js";
+import SeriesShape, { SideLine, BandShape } from "../components/SeriesShape.jsx";
 import { useAnime } from "../hooks/anime.js";
 import { Card, Hint, SectionHead, ConfirmDialog, showTip, hideTip } from "../components/common.jsx";
 
@@ -278,21 +280,21 @@ function ProjectionChart({ pv, monthly, ret, target, n, reachIn, ccy, active }) 
     const top = Math.ceil(maxV / step) * step;
     const X = m => l + (W - l - r) * m / N;
     const Y = v => t + (H - t - b) * (1 - v / top);
-    const line = s => s.map(p => X(p.m).toFixed(1) + "," + Y(p.v).toFixed(1)).join(" ");
-    const band = line(hi) + " " + lo.slice().reverse().map(p => X(p.m).toFixed(1) + "," + Y(p.v).toFixed(1)).join(" ");
+    const line = s => s.map(p => [X(p.m), Y(p.v)]);
     const grid = [];
     for (let v = 0; v <= top + 1e-9; v += step) grid.push({ v, y: Y(v) });
     const years = N / 12, every = years > 30 ? 10 : years > 12 ? 5 : years > 5 ? 2 : 1;
     const ticks = [];
     for (let m = 0; m <= N; m += every * 12) ticks.push({ x: X(m), label: monthLabel(m).slice(0, 4) });
-    return { N, mid, lo, hi, X, Y, line, band, grid, ticks, addedPts: line(added), midPts: line(mid) };
+    return { N, mid, lo, hi, X, Y, grid, ticks, addedPts: line(added), midPts: line(mid), loPts: line(lo), hiPts: line(hi) };
   }, [pv, monthly, ret, target, n, reachIn]);
 
   const ref = useRef(null);
   const [hover, setHover] = useState(null);
+  const chartStyle = useChartStyle();
   useAnime(ref, () => {
     animate(".proj-band", { opacity: { from: 0, to: 1 }, duration: 800, ease: "outQuad" });
-  }, [geo.N], active);
+  }, [geo.N, chartStyle], active);
 
   const onMove = e => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -315,15 +317,15 @@ function ProjectionChart({ pv, monthly, ret, target, n, reachIn, ccy, active }) 
           </g>
         ))}
         {geo.ticks.map((tk, i) => <text key={i} x={tk.x} y={H - 6} textAnchor={i === 0 ? "start" : "middle"} className="axis-text">{tk.label}</text>)}
-        <polygon className="proj-band" points={geo.band} fill="rgba(10,132,255,.16)" />
-        <polyline points={geo.addedPts} fill="none" stroke={C.inv} strokeWidth="1.4" strokeDasharray="4 4" />
+        <BandShape className="proj-band" styleId={chartStyle} hi={geo.hiPts} lo={geo.loPts} y0={H - b} color={C.v} />
+        <SideLine styleId={chartStyle} pts={geo.addedPts} y0={H - b} color={C.inv} width={1.4} dash="4 4" />
         <line x1={l} x2={W - r} y1={ty} y2={ty} stroke={C.voo} strokeWidth="1.4" strokeDasharray="6 4" />
         <text x={W - r} y={ty - 6} textAnchor="end" className="axis-text" style={{ fill: C.voo }}>target {compact(target, ccy)}</text>
         {n > 0 && n <= geo.N && <>
           <line x1={geo.X(n)} x2={geo.X(n)} y1={t} y2={H - b} stroke={C.cursor} strokeDasharray="3 3" />
           <text x={geo.X(n) - 5} y={t + 10} textAnchor="end" className="axis-text">goal date</text>
         </>}
-        <polyline points={geo.midPts} fill="none" stroke={C.v} strokeWidth="2.2" strokeLinejoin="round" />
+        <SeriesShape part="front" styleId={chartStyle} pts={geo.midPts} y0={H - b} color={C.v} width={2.2} />
         {reachIn != null && reachIn > 0 && reachIn <= geo.N && (
           <circle cx={geo.X(reachIn)} cy={ty} r="4.5" fill={C.voo} stroke={C.dotStroke} strokeWidth="2" />
         )}

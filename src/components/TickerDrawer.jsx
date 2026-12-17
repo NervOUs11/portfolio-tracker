@@ -3,6 +3,8 @@ import { fmtMoney, fmtSigned, fmtPct, fmtSh, plClass, totalPaid, parseTags } fro
 import { quoteSymbol, txSymbol, txCcy, assetLabel } from "../lib/assets.js";
 import { isRatioSplit, fmtRatio } from "../lib/splits.js";
 import * as api from "../lib/api.js";
+import SeriesShape from "./SeriesShape.jsx";
+import { useChartStyle } from "../lib/chartStyle.js";
 import { Drawer, showTip, hideTip } from "./common.jsx";
 import { AssetBadge } from "../pages/ActivityPage.jsx";
 
@@ -131,17 +133,17 @@ function PriceChart({ hist, trades, range, qMoney }) {
     lo -= pad; hi += pad;
     const X = i => PAD.l + (W - PAD.l - PAD.r) * i / (pts.length - 1);
     const Y = v => PAD.t + (H - PAD.t - PAD.b) * (1 - (v - lo) / (hi - lo));
-    const line = pts.map((p, i) => X(i).toFixed(1) + "," + Y(p.close).toFixed(1)).join(" ");
-    const area = `${X(0)},${H - PAD.b} ${line} ${X(pts.length - 1)},${H - PAD.b}`;
+    const line = pts.map((p, i) => [X(i), Y(p.close)]);
     // Markers sit on the (split-adjusted) price line at the first session on/after the trade date
     const idxOf = d => { const k = iso(d); const i = pts.findIndex(p => p.date >= k); return i; };
     const marks = trades.map(t => ({ t, i: idxOf(t.date) })).filter(m => m.i >= 0 && pts[m.i].date <= iso(new Date(m.t.date.getTime() + 7 * DAY)))
       .map(m => ({ ...m, x: X(m.i), y: Y(pts[m.i].close) }));
     const up = closes[closes.length - 1] >= closes[0];
     const labels = [0, Math.floor((pts.length - 1) / 2), pts.length - 1].map(i => ({ x: X(i), d: pts[i].date, i }));
-    return { pts, line, area, marks, up, labels, X, Y, chg: closes[closes.length - 1] / closes[0] - 1 };
+    return { pts, line, marks, up, labels, X, Y, chg: closes[closes.length - 1] / closes[0] - 1 };
   }, [hist, trades, range]);
   const [hover, setHover] = useState(null);
+  const lineStyle = useChartStyle();
 
   if (hist.status === "loading") return <div className="td-chart td-empty"><span className="spinner" /></div>;
   if (!geo) return <div className="td-chart td-empty">No price history available</div>;
@@ -164,14 +166,9 @@ function PriceChart({ hist, trades, range, qMoney }) {
         <span className="muted"> over this range · prices split-adjusted</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="chart-svg" onMouseMove={onMove} onMouseLeave={() => { setHover(null); hideTip(); }}>
-        <defs>
-          <linearGradient id="tdGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity=".25" />
-            <stop offset="100%" stopColor={color} stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <polygon points={geo.area} fill="url(#tdGrad)" />
-        <polyline points={geo.line} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" />
+        {["back", "front"].map(part => (
+          <SeriesShape key={part} part={part} styleId={lineStyle} pts={geo.line} y0={H - PAD.b} color={color} width={1.8} scale={0.8} />
+        ))}
         {geo.labels.map((l, k) => (
           <text key={k} x={l.x} y={H - 6} className="axis-text" textAnchor={k === 0 ? "start" : k === 2 ? "end" : "middle"}>{l.d}</text>
         ))}
