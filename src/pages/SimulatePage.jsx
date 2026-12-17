@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
-import { fmtSh, fmtMoney, loadPref, savePref } from "../lib/portfolio.js";
+import { fmtSh, fmtMoney, fmtSigned, loadPref, savePref } from "../lib/portfolio.js";
 import { ccySym } from "../lib/assets.js";
-import { newBuyRow, newTgtRow, simulateBuys, solveTargets } from "../lib/sim.js";
+import { newBuyRow, newTgtRow, simulateTrades, solveTargets } from "../lib/sim.js";
 import { useAnime } from "../hooks/anime.js";
-import { Card, Hint } from "../components/common.jsx";
+import { CountUp, Hint } from "../components/common.jsx";
 import { SuggestInput } from "../components/Select.jsx";
 
 export default function SimulatePage({ active, holdings, cashBase, base }) {
@@ -18,8 +18,10 @@ export default function SimulatePage({ active, holdings, cashBase, base }) {
   const setRows = mode === "buy" ? setBuyRows : setTgtRows;
   const typeOf = ticker => holdings.find(p => p.ticker === ticker)?.assetType;
 
+  const heldOf = ticker => holdings.reduce((n, p) => n + (p.ticker === ticker.trim().toUpperCase() ? p.shares : 0), 0);
+
   const result = useMemo(
-    () => (mode === "buy" ? simulateBuys(buyRows, holdings, cashBase) : solveTargets(tgtRows, holdings, cashBase)),
+    () => (mode === "buy" ? simulateTrades(buyRows, holdings, cashBase) : solveTargets(tgtRows, holdings, cashBase)),
     [mode, buyRows, tgtRows, holdings, cashBase]);
 
   const update = (id, field, value) => setRows(rs => rs.map(r => {
@@ -45,7 +47,7 @@ export default function SimulatePage({ active, holdings, cashBase, base }) {
   return (
     <>
       <section>
-        <h2>Simulate a buy <span style={{ color: "var(--muted)", fontWeight: 500, fontSize: 13 }}>· amounts in {base}</span></h2>
+        <h2>Simulate trades <span style={{ color: "var(--muted)", fontWeight: 500, fontSize: "calc(13px * var(--fs))" }}>· amounts in {base}</span></h2>
         <div className="panel">
           <div className="sim-modes">
             <button className={"sim-mode-btn" + (mode === "buy" ? " active" : "")} onClick={() => setMode("buy")}>New buy or sell</button>
@@ -53,13 +55,13 @@ export default function SimulatePage({ active, holdings, cashBase, base }) {
           </div>
           <div ref={rowsRef}>
             {rows.map(r => (
-              <SimRow key={r.id} row={r} mode={mode} tickers={holdings.map(p => p.ticker)} removable={rows.length > 1} sym={ccySym(base)}
+              <SimRow key={r.id} row={r} mode={mode} tickers={holdings.map(p => p.ticker)} held={heldOf(r.ticker)} removable={rows.length > 1} sym={ccySym(base)}
                 onChange={(f, v) => update(r.id, f, v)} onRemove={() => removeRow(r.id)} />
             ))}
           </div>
           <button type="button" className="sim-add-row" onClick={addRow}>+ Add ticker</button>
           <Hint>{mode === "buy"
-            ? <>Enter shares <b>or</b> the total paid per ticker — the other is filled from the price. Live price auto-fills when you pick an existing ticker. Add more tickers to simulate several buys at once.</>
+            ? <>Pick <b>Buy</b> or <b>Sell</b> per row, then enter shares <b>or</b> the total: what you pay including the fee, or what you receive after it. Live price auto-fills when you pick a ticker you hold. Add more rows to simulate several trades at once.</>
             : <>"If I want these stocks to be X% of my portfolio, how much do I buy or sell?" — a position above its target is sold down; buys and sells settle through cash and are solved together.</>}
           </Hint>
         </div>
@@ -67,22 +69,32 @@ export default function SimulatePage({ active, holdings, cashBase, base }) {
 
       <section>
         <h2>Result</h2>
-        <SimResult mode={mode} result={result} active={active} usd={usd} />
+        <SimResult mode={mode} result={result} active={active} usd={usd} base={base} typeOf={typeOf} />
       </section>
     </>
   );
 }
 
-function SimRow({ row: r, mode, removable, onChange, onRemove, sym, tickers }) {
+function SimRow({ row: r, mode, removable, onChange, onRemove, sym, tickers, held }) {
+  const sell = mode === "buy" && r.side === "sell";
   const input = (f, props) => <input value={r[f]} onChange={e => onChange(f, e.target.value)} {...props} />;
   return (
     <div className="sim-row">
+      {mode === "buy" && (
+        <div className="sim-modes sim-side" role="group" aria-label="Buy or sell">
+          {[["buy", "Buy"], ["sell", "Sell"]].map(([k, l]) => (
+            <button key={k} type="button" aria-pressed={(r.side === "sell") === (k === "sell")}
+              className={"sim-mode-btn side-" + k + ((r.side === "sell") === (k === "sell") ? " active" : "")} onClick={() => onChange("side", k)}>{l}</button>
+          ))}
+        </div>
+      )}
       <label>Ticker<SuggestInput value={r.ticker} onChange={v => onChange("ticker", v)} suggestions={tickers} placeholder="VOO" /></label>
       {mode === "target" && <label>Target %{input("pct", { type: "number", step: "0.1", min: "0", max: "100", placeholder: "25" })}</label>}
-      <label>Buy price{input("price", { type: "number", step: "0.01", min: "0", placeholder: "0.00" })}</label>
+      <label>Price{input("price", { type: "number", step: "0.01", min: "0", placeholder: "0.00" })}</label>
       {mode === "buy" && <>
-        <label>Shares{input("shares", { type: "number", step: "0.0001", min: "0", placeholder: "0.000" })}</label>
-        <label>or Total paid{input("amount", { type: "number", step: "0.01", min: "0", placeholder: "0.00" })}</label>
+        <label><span className="sim-lbl">Shares{sell && held > 0 &&
+          <button type="button" className="link-btn" title={`Sell all ${held} you hold`} onClick={e => { e.preventDefault(); onChange("shares", String(held)); }}>all</button>}</span>{input("shares", { type: "number", step: "0.0001", min: "0", placeholder: "0.000" })}</label>
+        <label>{sell ? "or Total received" : "or Total paid"}{input("amount", { type: "number", step: "0.01", min: "0", placeholder: "0.00" })}</label>
       </>}
       <label>Fee<span className="fee-field">
         {input("fee", { type: "number", step: "any", min: "0" })}
@@ -94,7 +106,20 @@ function SimRow({ row: r, mode, removable, onChange, onRemove, sym, tickers }) {
   );
 }
 
-function SimResult({ mode, result: R, active, usd }) {
+/** One result: the number that matters, then the lines it comes from. rows: [label, text, class] */
+function ResultCard({ label, sub, value, format, cls = "", rows }) {
+  return (
+    <div className="card sim-card">
+      <div className="label">{label}{sub && <span className="sim-card-sub">{sub}</span>}</div>
+      <div className={"value " + cls}><CountUp value={value} format={format} /></div>
+      <dl>
+        {rows.filter(Boolean).map(([k, v, c]) => <div key={k}><dt>{k}</dt><dd className={c}>{v}</dd></div>)}
+      </dl>
+    </div>
+  );
+}
+
+function SimResult({ mode, result: R, active, usd, base, typeOf }) {
   const ref = useRef(null);
   const shape = R.empty ? "empty:" + R.empty : mode + ":" + R.dilution.map(d => d.t).join(",");
   useAnime(ref, root => {
@@ -105,58 +130,72 @@ function SimResult({ mode, result: R, active, usd }) {
 
   if (R.empty) return <div ref={ref}><div className="panel"><div className="empty">{R.empty}</div></div></div>;
   const short = R.shortfall > 0.005;
+  const buy = mode === "buy";
+  const change = d => (Math.abs(d) < 0.005 ? usd(0) : fmtSigned(d, base));
+  const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   return (
     <div ref={ref}>
-      {short && (mode === "buy"
-        ? <div className="sim-warn">⚠ Not enough cash — need {usd(R.shortfall)} more (these buys cost {usd(R.totPaid)}, you have {usd(R.cash)} cash)</div>
-        : <div className="sim-warn">⚠ Not enough cash — need {usd(R.shortfall)} more (net {usd(R.netOut)} out after selling, you have {usd(R.cash)} cash)</div>)}
+      {R.capped?.map((c, i) => (
+        <div key={i} className="sim-warn">⚠ {c.have > 0
+          ? <>You have {fmtSh(c.have, typeOf(c.ticker))} {c.ticker} left to sell, not {fmtSh(c.wanted, typeOf(c.ticker))} — the result sells {fmtSh(c.have, typeOf(c.ticker))}</>
+          : <>No {c.ticker} left to sell — that row is ignored</>}</div>
+      ))}
+      {short && <div className="sim-warn">⚠ Not enough cash — need {usd(R.shortfall)} more (these trades cost {usd(R.netOut)}{R.totSell > 0 ? " after selling" : ""}, you have {usd(R.cash)} cash)</div>}
 
-      {mode === "buy" ? (
-        <div className="cards">
-          <Card label="Tickers bought" text={Object.keys(R.buyByTicker).length} />
-          <Card label="Total invested" value={R.totInvested} format={usd} />
-          <Card label="Total fee" value={R.totFee} format={usd} />
-          <Card label="Total paid" value={R.totPaid} format={usd} delta="invested + fee" />
-          <Card label="Cash after" value={R.newCash} format={usd} cls={short ? "neg" : ""} delta={"was " + usd(R.cash)} />
-          <Card label="Portfolio total after" value={R.newGrand} format={usd} delta={"was " + usd(R.grandNow)} />
+      <div className="cards cards-3">
+        <ResultCard label={R.netOut < 0 ? "Net cash received" : R.totSell > 0 ? "Net cash to pay" : "Total paid"}
+          sub={count(buy ? R.trades.length : Object.keys(R.deltaByTicker).length, "trade")} value={Math.abs(R.netOut)} format={usd}
+          rows={[R.totBuy > 0 && ["Buy", usd(R.totBuy), "pos"], R.totSell > 0 && ["Sell", usd(R.totSell), "neg"], ["Fee", usd(R.totFee)]]} />
+        <ResultCard label="Cash after" value={R.newCash} format={usd} cls={short ? "neg" : ""}
+          rows={[["Before", usd(R.cash)], ["Change", change(R.newCash - R.cash)], short && ["Still missing", usd(R.shortfall), "neg"]]} />
+        <ResultCard label="Portfolio after" sub="incl. cash" value={R.newGrand} format={usd}
+          rows={[["Before", usd(R.grandNow)], ["Change", change(R.newGrand - R.grandNow)], short && ["Includes new money", usd(R.shortfall)]]} />
+      </div>
+
+      {buy ? (
+        <div className="panel table-wrap sim-table">
+          <table>
+            <thead><tr><th className="left">Ticker</th><th>Action</th><th>Price</th><th>Value</th><th>Fee</th></tr></thead>
+            <tbody>
+              {R.trades.map((t, i) => (
+                <tr key={i}>
+                  <td className="ticker left">{t.ticker}</td>
+                  <td className={t.side === "buy" ? "pos" : "neg"}>{t.side} {fmtSh(t.shares, typeOf(t.ticker))} shares</td>
+                  <td>{usd(t.price)}</td>
+                  <td>{usd(t.value)}</td>
+                  <td>{usd(t.fee)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       ) : (
-        <>
-          <div className="cards">
-            <Card label="Trades" text={Object.keys(R.deltaByTicker).length} />
-            <Card label="Total to buy" value={R.totBuy} format={usd} cls="pos" />
-            <Card label="Total to sell" value={R.totSell} format={usd} cls="neg" />
-            <Card label="Total fee" value={R.totFee} format={usd} />
-            <Card label="Cash after" value={R.newCash} format={usd} cls={short ? "neg" : ""} delta={"was " + usd(R.cash)} />
-            <Card label="Portfolio total after" value={R.newGrand} format={usd} delta={"was " + usd(R.grandNow)} />
-          </div>
-          <div className="panel table-wrap" style={{ marginTop: 16 }}>
-            <table>
-              <thead><tr><th className="left">Ticker</th><th>Now → target</th><th>Action</th><th>Value</th><th>Fee</th></tr></thead>
-              <tbody>
-                {R.plan.map(p => {
-                  const now = R.grandNow ? p.existing / R.grandNow * 100 : 0;
-                  return (
-                    <tr key={p.ticker}>
-                      <td className="ticker left">{p.ticker}{!R.map[p.ticker] ? " (new)" : ""}</td>
-                      <td>{now.toFixed(2)}% → {p.pct}%</td>
-                      <td>{p.act === "hold" ? <span style={{ color: "var(--muted)" }}>on target</span>
-                        : p.act === "buy" ? <span className="pos">buy {fmtSh(p.shares, typeOf(p.ticker))} shares</span>
-                        : <span className="neg">sell {fmtSh(p.shares, typeOf(p.ticker))} shares</span>}</td>
-                      <td>{p.act === "hold" ? "–" : usd(Math.abs(p.D))}</td>
-                      <td>{p.act === "hold" ? "–" : usd(p.fee)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <Hint>Buys and sells are solved together and settled through cash, so each ticker hits its target weight and the total only changes by fees.</Hint>
-          </div>
-        </>
+        <div className="panel table-wrap sim-table">
+          <table>
+            <thead><tr><th className="left">Ticker</th><th>Now → target</th><th>Action</th><th>Value</th><th>Fee</th></tr></thead>
+            <tbody>
+              {R.plan.map(p => {
+                const now = R.grandNow ? p.existing / R.grandNow * 100 : 0;
+                return (
+                  <tr key={p.ticker}>
+                    <td className="ticker left">{p.ticker}{!R.map[p.ticker] ? " (new)" : ""}</td>
+                    <td>{now.toFixed(2)}% → {p.pct}%</td>
+                    <td>{p.act === "hold" ? <span style={{ color: "var(--muted)" }}>on target</span>
+                      : p.act === "buy" ? <span className="pos">buy {fmtSh(p.shares, typeOf(p.ticker))} shares</span>
+                      : <span className="neg">sell {fmtSh(p.shares, typeOf(p.ticker))} shares</span>}</td>
+                    <td>{p.act === "hold" ? "–" : usd(Math.abs(p.D))}</td>
+                    <td>{p.act === "hold" ? "–" : usd(p.fee)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <Hint>Buys and sells are solved together and settled through cash, so each ticker hits its target weight and the total only changes by fees.</Hint>
+        </div>
       )}
 
-      <div className="panel table-wrap" style={{ marginTop: 16 }}>
+      <div className="panel table-wrap sim-table">
         <table>
           <thead><tr><th className="left">Ticker</th><th>Weight before</th><th>Weight after</th><th>Change</th></tr></thead>
           <tbody>
@@ -166,14 +205,14 @@ function SimResult({ mode, result: R, active, usd }) {
                 <tr key={r.t}>
                   <td className="ticker left">{r.t}{r.isNew ? " (new)" : ""}</td>
                   <td>{r.before.toFixed(2)}%</td>
-                  <td className={r.isTarget ? "pos" : ""}>{r.after.toFixed(2)}%</td>
+                  <td className={r.isTarget ? (d >= 0 ? "pos" : "neg") : ""}>{r.after.toFixed(2)}%</td>
                   <td className={d >= 0 ? "pos" : "neg"}>{(d >= 0 ? "+" : "") + d.toFixed(2)}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-        <Hint>Buys are funded from your cash — cash drops by the total paid, so the portfolio total only changes by the fees.</Hint>
+        <Hint>Buys are paid from your cash and sells go back into it, so the portfolio total only changes by the fees{buy ? " (and by the difference, if you sell at another price than the live one)" : ""}.</Hint>
       </div>
     </div>
   );

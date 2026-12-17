@@ -33,7 +33,7 @@ export default function HoldingsPage({ active, holdings, cashBalances, cashShare
         <h2>Holdings</h2>
         <div className="panel table-wrap">
           <HoldingsTable holdings={holdings} tags={tags} onTagsChange={onTagsChange} active={active} base={cv.base} onOpenTicker={onOpenTicker} />
-          <Hint style={{ fontSize: 12, marginTop: 10 }}>
+          <Hint style={{ fontSize: "calc(12px * var(--fs))", marginTop: 10 }}>
             * Price is in the asset's own currency; every other amount is in {cv.base} — past trades converted at
             their trade-date rate, current value at today's rate (1 USD = {cv.live.toFixed(2)} THB).
             Live prices: Yahoo Finance (stocks, ETFs), Binance / Bitkub (crypto) and Finnomena (Thai fund NAV).
@@ -81,7 +81,7 @@ function HoldingCell({ k, p, tags, onTagsChange, base, onOpenTicker }) {
     case "ticker": return <td className="ticker left"><button type="button" className="ticker-link" onClick={() => onOpenTicker?.(p.ticker, p.assetType)}>{p.ticker}</button></td>;
     case "type": return <td className="left"><AssetBadge type={p.assetType} /></td>;
     case "price": return <td>{p.live
-      ? <>{fmtMoney(p.livePrice, p.quoteCcy)} <span className={plClass(p.liveChangePct)} style={{ fontSize: 11 }}>{fmtPct(p.liveChangePct)}</span></>
+      ? <>{fmtMoney(p.livePrice, p.quoteCcy)} <span className={plClass(p.liveChangePct)} style={{ fontSize: "calc(11px * var(--fs))" }}>{fmtPct(p.liveChangePct)}</span></>
       : "–"}</td>;
     case "shares": return <td>{fmtSh(p.shares, p.assetType)}</td>;
     case "curValue": return <td>{p.hasCur ? fmtMoney(p.curValue, base) : "–"}</td>;

@@ -2,10 +2,13 @@ import { useMemo, useRef, useState } from "react";
 import { animate, stagger, svg } from "animejs";
 import { fmtPct, plClass, fmtSigned, fmtMoney, CHART_COLORS as C, loadPref, savePref } from "../lib/portfolio.js";
 import { ccySym } from "../lib/assets.js";
-import { BENCHMARKS, filterChart, rangeMWR, rangeTWR, monthlyReturns } from "../lib/performance.js";
+import { BENCHMARKS, filterChart, rangeMWR, rangeTWR, monthlyReturns, dailyReturns, streakStats } from "../lib/performance.js";
 import { useAnime } from "../hooks/anime.js";
 import { Card, Icon, InfoTip, SectionHead, ViewTabs, Drawer, showTip, hideTip } from "../components/common.jsx";
+import SeriesShape, { SideLine } from "../components/SeriesShape.jsx";
+import { useChartStyle } from "../lib/chartStyle.js";
 import Select from "../components/Select.jsx";
+import StreakSprite, { streakSprite } from "../components/StreakSprite.jsx";
 import { exportSvgPng, today } from "../lib/exportImage.js";
 
 const pctFmt = v => fmtPct(v);
@@ -20,8 +23,8 @@ const fmtCompact = (v, base) => {
   return s + Math.round(a);
 };
 
-export default function PerformancePage({ active, perf }) {
-  return <PerfGate perf={perf}>{P => <PerformanceContent P={P} active={active} />}</PerfGate>;
+export default function PerformancePage({ active, perf, streakStyle, onStyle }) {
+  return <PerfGate perf={perf}>{P => <PerformanceContent P={P} active={active} streakStyle={streakStyle} onStyle={onStyle} />}</PerfGate>;
 }
 
 /** Loading / empty / error states shared by every page built on the price history (Performance, Risk). */
@@ -76,10 +79,16 @@ const TXT = {
     <p>ปีแรกนับจากวันที่ซื้อครั้งแรก และปีปัจจุบันนับถึงวันนี้ (YTD) — ดัชนีนับช่วงเดียวกัน ไม่ได้แปลงเป็นต่อปี</p>
     <p>คอลัมน์ "vs" คือส่วนต่างเป็น percentage point (บวก = ปีนั้นชนะดัชนี)</p>
   </>,
+  streak: <>
+    <p>จำนวน<b>วันทำการติดต่อกัน</b>ที่พอร์ตปิด<span className="pos">บวก</span>หรือ<span className="neg">ลบ</span> นับถึงวันล่าสุดที่มีราคา</p>
+    <p>คิดจากผลตอบแทนรายวันแบบ TWR การเติม/ถอนเงินจึงไม่ทำให้ streak เปลี่ยน · วันที่พอร์ตไม่ขยับ (0.00%) ไม่นับเพิ่มและไม่ตัด streak</p>
+    <p>รูปมี 7 level: ติดกันเพิ่ม 1 วันขยับไป 1 level และตั้งแต่ 7 วันขึ้นไปใช้รูปสุดท้าย · เปลี่ยนชุดรูปได้ที่ <b>Settings</b></p>
+    <p>นับตามวันทำการของตลาดสหรัฐฯ: ราคาที่ขยับช่วงเสาร์–อาทิตย์ (เช่น คริปโต) รวมอยู่ในวันทำการถัดไป · ถ้าตลาดยังไม่ปิด วันล่าสุดยังเปลี่ยนได้</p>
+  </>,
   whatIf: <p>สมมติว่าทุกครั้งที่คุณซื้อ/ขาย เอาเงินจำนวนเดียวกัน วันเดียวกัน ไปซื้อ/ขาย QQQ หรือ VOO แทน วันนี้จะมีเงินเท่าไร — เทียบแบบ MWR (รวมจังหวะเงิน)</p>,
 };
 
-function PerformanceContent({ P, active }) {
+function PerformanceContent({ P, active, streakStyle, onStyle }) {
   const money = v => fmtMoney(v, P.base);
   const [guide, setGuide] = useState(false);
   const [view, setViewState] = useState(() => (loadPref("perfView", "mine") === "vs" ? "vs" : "mine"));
@@ -103,6 +112,8 @@ function PerformanceContent({ P, active }) {
       </div>
 
       {view === "mine" ? <>
+        <StreakPanel chart={P.chart} base={P.base} style={streakStyle} onStyle={onStyle} />
+
         <section>
           <div className="panel hero-panel">
             <ValueChart chart={P.chart} active={active} base={P.base} />
@@ -176,6 +187,7 @@ function PerformanceContent({ P, active }) {
         <GuideSection title="Risk">
           <p>Drawdown, volatility, Sharpe / Sortino / Calmar, Beta และ Alpha ย้ายไปอยู่หน้า <b>Risk</b> แล้ว</p>
         </GuideSection>
+        <GuideSection title="Streak">{TXT.streak}</GuideSection>
         <GuideSection title="Yearly returns">{TXT.yearly}</GuideSection>
         <GuideSection title="CAGR vs benchmarks">{TXT.cagr}</GuideSection>
         <GuideSection title="Monthly returns">{TXT.monthly}</GuideSection>
@@ -192,6 +204,62 @@ function PerformanceContent({ P, active }) {
 const GuideSection = ({ title, children }) => (
   <div className="guide-sec"><h4>{title}</h4>{children}</div>
 );
+
+// ---------- Streak: consecutive up / down days, Duolingo style ----------
+const nDays = n => `${n} day${n === 1 ? "" : "s"}`;
+const weekday = d => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(d).getUTCDay()];
+const runDates = s => (s.days === 1 ? fmtDate(s.to) : `${fmtDate(s.from)} – ${fmtDate(s.to)}`);
+
+function StreakPanel({ chart, base, style, onStyle }) {
+  const rets = useMemo(() => dailyReturns(chart).slice(1), [chart]); // the first point has no previous close
+  const { current: cur, up, down, days } = useMemo(() => streakStats(rets), [rets]);
+  const ref = useRef(null);
+  useAnime(ref, () => {
+    animate(".streak-icon", { scale: { from: 0.4, to: 1 }, duration: 700, ease: "outBack(2)" });
+    animate(".streak-day i", { scale: { from: 0, to: 1 }, duration: 420, delay: stagger(55, { start: 180 }), ease: "outBack(1.8)" });
+  }, [rets], !!cur);
+  if (!cur) return null;
+
+  const rising = cur.dir > 0, best = rising ? up : down;
+  const left = best.days - cur.days;
+  const note = left > 0
+    ? `${nDays(left)} short of the longest ${rising ? "up" : "down"} streak`
+    : `the longest ${rising ? "up" : "down"} streak so far`;
+  return (
+    <section ref={ref}>
+      <SectionHead title="Streak" sub={`as of ${fmtDate(rets[rets.length - 1].d)} · ${base}`} info={TXT.streak} infoTitle="Streak · ขึ้น/ลงติดต่อกัน">
+        <button type="button" className="guide-btn" onClick={onStyle}>Change style</button>
+      </SectionHead>
+      <div className={"panel streak " + (rising ? "streak-up" : "streak-down")}>
+        <div className="streak-main">
+          <StreakSprite sprite={streakSprite(style, cur.dir, cur.days)} className="streak-icon" />
+          <div>
+            <div className="streak-count"><b>{cur.days}</b> {cur.days === 1 ? "day" : "days"} {rising ? "up" : "down"}{cur.days > 1 && " in a row"}</div>
+            <div className="streak-note"><span className={plClass(cur.ret)}>{pct(cur.ret)}</span> · {note}</div>
+          </div>
+        </div>
+        <div className="streak-week" onMouseLeave={hideTip}>
+          {days.slice(-7).map(({ d, r, dir, n }) => (
+              <div key={d} className={"streak-day" + (d >= cur.from ? " on" : "")} aria-label={`${fmtDate(d)}: ${pct(r)}`}
+                onMouseMove={e => showTip(e, `<b>${weekday(d)} ${fmtDate(d)}</b><br><b class="${plClass(dir)}">${pct(r)}</b>`)}>
+                <span>{weekday(d)}</span>
+                <i>{dir ? <StreakSprite fit sprite={streakSprite(style, dir, n)} /> : "–"}</i>
+              </div>
+          ))}
+        </div>
+        <div className="streak-records">
+          {[["Longest up", up], ["Longest down", down]].map(([label, s]) => (
+            <div key={label}>
+              <span>{label}</span>
+              <b>{s ? nDays(s.days) : "–"}{s && <em className={plClass(s.ret)}>{pct(s.ret)}</em>}</b>
+              <small>{s ? runDates(s) : "none yet"}</small>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
 
 // Cells shared by the yearly and CAGR tables
 const Bar = ({ v, max }) => v == null ? null : (
@@ -407,6 +475,7 @@ function ValueChart({ chart: full, active, base }) {
     return n;
   });
   const [hover, setHover] = useState(null);
+  const lineStyle = useChartStyle();
 
   const chart = useMemo(() => filterChart(full, String(range)), [full, range]);
   const prev = useMemo(() => {
@@ -452,9 +521,8 @@ function ValueChart({ chart: full, active, base }) {
     const sc = niceScale(view === "value" ? Math.max(0, min - pad) : min - pad, max + pad);
     const X = i => padL + (W - padL - padR) * i / (n - 1);
     const Y = v => padT + (H - padT - padB) * (1 - (v - sc.lo) / (sc.hi - sc.lo));
-    const lines = Object.fromEntries(shown.map(s => [s.key, rows.map((r, i) => X(i).toFixed(1) + "," + Y(r[s.key]).toFixed(1)).join(" ")]));
+    const lines = Object.fromEntries(shown.map(s => [s.key, rows.map((r, i) => [X(i), Y(r[s.key])])]));
     const y0 = Y(refLine === 0 ? 0 : sc.lo);
-    const area = `${X(0).toFixed(1)},${y0.toFixed(1)} ${lines.v} ${X(n - 1).toFixed(1)},${y0.toFixed(1)}`;
     const tickCount = Math.min(6, n);
     const ticks = Array.from({ length: tickCount }, (_, t) => {
       const i = Math.round(t * (n - 1) / (tickCount - 1));
@@ -462,17 +530,17 @@ function ValueChart({ chart: full, active, base }) {
     });
     const grid = sc.ticks.map(v => ({ v, y: Y(v) }));
     const step = sc.ticks.length > 1 ? sc.ticks[1] - sc.ticks[0] : 1;
-    return { X, Y, grid, ticks, lines, area, y0, step };
+    return { X, Y, grid, ticks, lines, y0, step };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, view, hidden]);
 
   const ref = useRef(null);
   useAnime(ref, () => {
-    const drawables = svg.createDrawable(".chart-line");
-    animate(drawables, { draw: ["0 0", "0 1"], duration: 1300, ease: "inOutQuart", delay: stagger(110) });
+    const drawables = svg.createDrawable(".chart-line"); // none when the main line is pixels and the others are hidden
+    if (drawables.length) animate(drawables, { draw: ["0 0", "0 1"], duration: 1300, ease: "inOutQuart", delay: stagger(110) });
     animate(".chart-dashed", { opacity: { from: 0, to: 1 }, duration: 900, ease: "outQuad" });
     animate(".chart-area", { opacity: { from: 0, to: 1 }, duration: 900, delay: 600, ease: "outQuad" });
-  }, [chart, view], active && !!geo);
+  }, [chart, view, lineStyle], active && !!geo);
 
   const yFirst = +full[0].d.slice(0, 4), yLast = +full[full.length - 1].d.slice(0, 4);
   const yearOpts = [];
@@ -564,12 +632,6 @@ function ValueChart({ chart: full, active, base }) {
         {geo && (
           <svg id="valueChart" viewBox={`0 0 ${W} ${H}`} className="chart-svg"
             onMouseMove={onMove} onMouseLeave={() => { setHover(null); hideTip(); }}>
-            <defs>
-              <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={C.v} stopOpacity=".28" />
-                <stop offset="100%" stopColor={C.v} stopOpacity="0" />
-              </linearGradient>
-            </defs>
             {geo.grid.map((g, i) => (
               <g key={i}>
                 <line x1={padL} y1={g.y} x2={W - padR} y2={g.y}
@@ -583,11 +645,13 @@ function ValueChart({ chart: full, active, base }) {
                 <text x={t.x} y={H - 8} textAnchor={t.anchor} className="axis-text">{t.label}</text>
               </g>
             ))}
-            <polygon className="chart-area" points={geo.area} fill="url(#areaGrad)" />
-            {shown.map(s => (
-              <polyline key={view + s.key} className={s.dash ? "chart-dashed" : "chart-line"} fill="none" stroke={s.color}
-                strokeWidth={s.w} strokeDasharray={s.dash} strokeLinejoin="round" strokeLinecap="round" points={geo.lines[s.key]} />
+            <SeriesShape part="back" styleId={lineStyle} pts={geo.lines.v} y0={geo.y0} color={C.v} />
+            {/* Pixel: the others go on top, where their small squares don't hide the big ones */}
+            {lineStyle === "pixel" && <SeriesShape part="front" styleId={lineStyle} pts={geo.lines.v} y0={geo.y0} color={C.v} />}
+            {shown.filter(s => !s.main).map(s => (
+              <SideLine key={view + s.key} styleId={lineStyle} pts={geo.lines[s.key]} y0={geo.y0} color={s.color} width={s.w} dash={s.dash} />
             ))}
+            {lineStyle !== "pixel" && <SeriesShape part="front" styleId={lineStyle} pts={geo.lines.v} y0={geo.y0} color={C.v} />}
             {hover != null && (
               <g>
                 <line x1={geo.X(hover)} x2={geo.X(hover)} y1={padT} y2={H - padB} stroke={C.cursor} strokeWidth="1" />

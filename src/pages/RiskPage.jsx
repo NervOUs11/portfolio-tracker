@@ -4,6 +4,8 @@ import { fmtPct, plClass, CHART_COLORS as C, loadPref, savePref } from "../lib/p
 import { BENCHMARKS, filterChart, riskMetrics } from "../lib/performance.js";
 import { useAnime } from "../hooks/anime.js";
 import { Card, Icon, SectionHead, ViewTabs, Drawer, showTip, hideTip } from "../components/common.jsx";
+import SeriesShape from "../components/SeriesShape.jsx";
+import { useChartStyle } from "../lib/chartStyle.js";
 import { PerfGate, fmtDate, pct } from "./PerformancePage.jsx";
 
 const pctFmt = v => fmtPct(v);
@@ -267,8 +269,7 @@ function Underwater({ series, longest, active }) {
     const lo = Math.floor(minDD * 20) / 20; // nearest 5% below
     const X = i => l + (UW - l - r) * i / (n - 1);
     const Y = v => t + (UH - t - b) * (v / lo);
-    const pts = series.map((p, i) => X(i).toFixed(1) + "," + Y(p.dd).toFixed(1)).join(" ");
-    const area = `${X(0)},${Y(0)} ${pts} ${X(n - 1)},${Y(0)}`;
+    const pts = series.map((p, i) => [X(i), Y(p.dd)]);
     const grid = [0, lo / 2, lo].map(v => ({ v, y: Y(v) }));
     const tickN = Math.min(5, n);
     const ticks = Array.from({ length: tickN }, (_, k) => {
@@ -280,13 +281,14 @@ function Underwater({ series, longest, active }) {
       const i0 = series.findIndex(p => p.d >= longest.peak), i1 = series.findIndex(p => p.d >= longest.end);
       if (i0 >= 0) band = { x: X(i0), w: X(i1 < 0 ? n - 1 : i1) - X(i0) };
     }
-    return { X, Y, pts, area, grid, ticks, band };
+    return { X, Y, pts, grid, ticks, band };
   }, [series, longest]);
   const ref = useRef(null);
   const [hover, setHover] = useState(null);
+  const lineStyle = useChartStyle();
   useAnime(ref, () => {
-    animate(".uw-area", { opacity: { from: 0, to: 1 }, duration: 900, ease: "outQuad" });
-  }, [series], active && !!geo);
+    animate(".chart-area", { opacity: { from: 0, to: 1 }, duration: 900, ease: "outQuad" });
+  }, [series, lineStyle], active && !!geo);
   if (!geo) return null;
   const onMove = e => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -298,12 +300,6 @@ function Underwater({ series, longest, active }) {
   return (
     <div ref={ref}>
       <svg viewBox={`0 0 ${UW} ${UH}`} className="chart-svg" onMouseMove={onMove} onMouseLeave={() => { setHover(null); hideTip(); }}>
-        <defs>
-          <linearGradient id="uwGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#FF453A" stopOpacity=".15" />
-            <stop offset="100%" stopColor="#FF453A" stopOpacity=".55" />
-          </linearGradient>
-        </defs>
         {geo.band && geo.band.w > 0 && <>
           <rect x={geo.band.x} y={t} width={geo.band.w} height={UH - t - b} fill="rgba(255,214,10,.08)" />
           <text x={geo.band.x + geo.band.w / 2} y={UH - b - 6} textAnchor="middle" className="axis-text">longest</text>
@@ -315,8 +311,9 @@ function Underwater({ series, longest, active }) {
           </g>
         ))}
         {geo.ticks.map((tk, i) => <text key={i} x={tk.x} y={UH - 5} textAnchor={tk.anchor} className="axis-text">{tk.label}</text>)}
-        <polygon className="uw-area" points={geo.area} fill="url(#uwGrad)" />
-        <polyline points={geo.pts} fill="none" stroke="#FF453A" strokeWidth="1.4" strokeLinejoin="round" />
+        {["back", "front"].map(part => (
+          <SeriesShape key={part} part={part} styleId={lineStyle} pts={geo.pts} y0={geo.Y(0)} color="#FF453A" width={1.4} scale={0.8} />
+        ))}
         {hover != null && <>
           <line x1={geo.X(hover)} x2={geo.X(hover)} y1={t} y2={UH - b} stroke={C.cursor} />
           <circle cx={geo.X(hover)} cy={geo.Y(series[hover].dd)} r="3.5" fill="#FF453A" stroke={C.dotStroke} strokeWidth="2" />

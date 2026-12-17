@@ -1,5 +1,6 @@
-// Selection highlight that moves between sidebar items with a "pixel wipe": the old highlight
-// breaks up into small blocks while the new one is built from blocks, both swept left to right.
+// Selection highlight that moves between sidebar items, in the way chosen in Settings (MOVES in lib/appearance.js).
+// "Pixel wipe": the old highlight breaks up into small blocks while the new one is built from blocks, both
+// swept left to right. The other moves are keyframes on the highlight itself.
 import { useLayoutEffect } from "react";
 import { REDUCED_MOTION } from "./anime.js";
 
@@ -26,11 +27,21 @@ function makeBlocks({ w, h }, dust) {
   return blocks;
 }
 
-function drawSide(ctx, { rect, skin, blocks }, p, appearing) {
-  // same look as .sel-pill in styles.css
+/** Fill and left bar (px) close to the same [data-look] of .sel-pill in styles.css; edges and glow appear with the pill. */
+function paint(ctx, rect, { rgb, look }) {
+  if (look === "solid") return { fill: `rgb(${rgb})`, bar: 0 };
+  if (look === "outline") return { fill: `rgba(${rgb},.08)`, bar: 0 };
+  if (look === "glow") return { fill: `rgba(${rgb},.22)`, bar: 0 };
+  if (look === "line") return { fill: "transparent", bar: 3 };
+  if (look === "glass") return { fill: "rgba(255,255,255,.13)", bar: 0 };
   const fill = ctx.createLinearGradient(rect.x, 0, rect.x + rect.w, 0);
-  fill.addColorStop(0, `rgba(${skin.rgb},.14)`);
+  fill.addColorStop(0, `rgba(${rgb},.14)`);
   fill.addColorStop(0.7, "rgba(255,255,255,.06)");
+  return { fill, bar: 2 };
+}
+
+function drawSide(ctx, { rect, skin, blocks }, p, appearing) {
+  const { fill, bar } = paint(ctx, rect, skin);
   const front = p * (1 + SPARKLE);
   ctx.save();
   ctx.beginPath();
@@ -44,7 +55,7 @@ function drawSide(ctx, { rect, skin, blocks }, p, appearing) {
     ctx.fillStyle = hot ? b.color : fill;
     const size = hot ? BLOCK - 1 : BLOCK;
     ctx.fillRect(rect.x + b.x, rect.y + b.y, size, size);
-    if (!hot && b.x === 0) { ctx.fillStyle = `rgb(${skin.rgb})`; ctx.fillRect(rect.x, rect.y + b.y, 2, BLOCK); }
+    if (!hot && bar && b.x === 0) { ctx.fillStyle = `rgb(${skin.rgb})`; ctx.fillRect(rect.x, rect.y + b.y, bar, BLOCK); }
   }
   ctx.restore();
 }
@@ -90,15 +101,48 @@ function wipe(pill, from, to, onDone) {
   return () => { cancelAnimationFrame(raf); finish(); };
 }
 
+const frame = r => ({ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w + "px", height: r.h + "px" });
+
+/** Plays `move` from one highlight to the other; the pill is already in its new place. Returns a cancel function. */
+function play(move, pill, from, to, onDone) {
+  if (move === "wipe") return wipe(pill, from, to, onDone);
+  const a = from.rect, b = to.rect;
+  let anim, ghost = null;
+  if (move === "fade") {
+    ghost = pill.cloneNode(false); // the old highlight, fading out where it was
+    ghost.style.setProperty("--pill", from.skin.rgb);
+    place(ghost, a);
+    pill.parentNode.insertBefore(ghost, pill);
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: "ease-out", fill: "forwards" });
+    anim = pill.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: "ease-out" });
+  } else if (move === "stretch") {
+    const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+    const both = { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+    anim = pill.animate([
+      { ...frame(a), easing: "cubic-bezier(.5,0,.2,1)" },
+      { ...frame(both), offset: 0.45, easing: "cubic-bezier(.3,0,.1,1)" },
+      frame(b),
+    ], { duration: 520 });
+  } else {
+    anim = pill.animate([frame(a), frame(b)], move === "bounce"
+      ? { duration: 560, easing: "cubic-bezier(.3,1.7,.5,1)" }
+      : { duration: 380, easing: "cubic-bezier(.2,.8,.2,1)" });
+  }
+  const finish = () => { ghost?.remove(); onDone(); };
+  anim.onfinish = finish;
+  return () => { anim.onfinish = null; anim.cancel(); finish(); };
+}
+
 /**
- * Keeps `pillRef` under the active item and wipes it over when the item changes.
+ * Keeps `pillRef` under the active item and moves it over when the item changes.
  * @param {React.RefObject<Element>} rootRef  positioned parent of both the pill and the items
  * @param {React.RefObject<Element>} pillRef  the .sel-pill element
  * @param {string} selector                   finds the active item inside rootRef
- * @param {{rgb: string, dust: string[]}} skin
+ * @param {{rgb: string, dust: string[], look: string}} skin
  * @param {any[]} deps                        change when the active item (or the layout) changes
+ * @param {string} move                       id from MOVES; "none" jumps
  */
-export function useSelectionPill(rootRef, pillRef, selector, skin, deps) {
+export function useSelectionPill(rootRef, pillRef, selector, skin, deps, move = "wipe") {
   useLayoutEffect(() => {
     const pill = pillRef.current;
     const target = rootRef.current?.querySelector(selector);
@@ -110,8 +154,8 @@ export function useSelectionPill(rootRef, pillRef, selector, skin, deps) {
     place(pill, to.rect);
 
     let cancel = null;
-    if (from && from.target !== target && from.rect.w && to.rect.w && !REDUCED_MOTION) {
-      cancel = wipe(pill, from, to, () => { cancel = null; });
+    if (from && from.target !== target && from.rect.w && to.rect.w && move !== "none" && !REDUCED_MOTION) {
+      cancel = play(move, pill, from, to, () => { cancel = null; });
     }
     // follow the item when the sidebar is resized, or shown again after the Cash view hid it
     const ro = new ResizeObserver(() => {

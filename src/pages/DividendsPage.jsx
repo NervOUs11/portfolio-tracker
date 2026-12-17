@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
 import { fmtMoney, fmtPct, plClass, CHART_COLORS as C, loadPref, savePref } from "../lib/portfolio.js";
+import { useChartStyle } from "../lib/chartStyle.js";
+import { BarShape } from "../components/SeriesShape.jsx";
 import { useAnime } from "../hooks/anime.js";
 import { Card, InfoTip, SectionHead, showTip, hideTip } from "../components/common.jsx";
 
@@ -144,6 +146,7 @@ function DivBars({ P, years, events, yTotal, money, active }) {
     return out;
   }, [view, years, events, P]);
 
+  const chartStyle = useChartStyle();
   const BW = 860, BH = 220, l = 58, r = 8, t = 18, b = 24;
   const max = Math.max(...bars.map(x => x.value), 1e-9) * 1.1;
   const slot = (BW - l - r) / bars.length;
@@ -154,7 +157,7 @@ function DivBars({ P, years, events, yTotal, money, active }) {
   const ref = useRef(null);
   useAnime(ref, () => {
     animate(".div-bar", { scaleY: { from: 0, to: 1 }, duration: 700, ease: "outQuart", delay: stagger(view === "year" ? 70 : 20) });
-  }, [view, P], active);
+  }, [view, P, chartStyle], active);
 
   const tip = (e, x) => {
     const rows = x.parts.slice(0, 6).map(([s, v]) => `${s}: <b>${money(v)}</b>`);
@@ -187,8 +190,8 @@ function DivBars({ P, years, events, yTotal, money, active }) {
             return (
               <g key={x.key} onMouseMove={e => tip(e, x)}>
                 <rect x={cx - slot / 2} y={t} width={slot} height={BH - t - b} fill="transparent" />
-                {x.value > 0 && <rect className="div-bar" x={cx - bw / 2} y={Y(x.value)} width={bw} height={Math.max(1, h)} rx={Math.min(5, bw / 4)}
-                  fill={C.voo} style={{ transformBox: "fill-box", transformOrigin: "bottom" }} />}
+                {x.value > 0 && <BarShape styleId={chartStyle} className="div-bar" cx={cx} y0={BH - b} h={h} w={bw} slot={slot}
+                  color={C.voo} style={{ transformBox: "fill-box", transformOrigin: "bottom" }} />}
                 {view === "year" && x.value > 0 && <text x={cx} y={Y(x.value) - 6} textAnchor="middle" className="axis-text bar-val">{barMoney(x.value)}</text>}
                 <text x={cx} y={BH - 7} textAnchor="middle" className="axis-text">{x.label}</text>
               </g>
