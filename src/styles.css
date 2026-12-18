@@ -218,7 +218,7 @@ section h2, .panel h2 {
 /* Shared input look */
 .tx-form input, .filters input, .sel, .watch-add input,
 .cash-grid input, .note-input, .sim-row input,
-.sim-form input {
+.sim-form input, .rb-form input[type="number"], .pt-cell input, .div-tax input {
   background: var(--fill); color: var(--text);
   border: 1px solid transparent; border-radius: var(--radius-sm);
   padding: 7px 10px; font-size: calc(13.5px * var(--fs)); outline: none;
@@ -226,7 +226,7 @@ section h2, .panel h2 {
 }
 .tx-form input:focus, .filters input:focus, .watch-add input:focus, .sel:focus-visible, .sel.open,
 .cash-grid input:focus, .note-input:focus, .sim-row input:focus,
-.sim-form input:focus {
+.sim-form input:focus, .rb-form input[type="number"]:focus, .pt-cell input:focus, .div-tax input:focus {
   border-color: var(--accent); box-shadow: 0 0 0 3px rgba(10,132,255,.3);
 }
 input::placeholder { color: var(--faint); }
@@ -889,7 +889,7 @@ table tfoot td { border-top: 1px solid var(--border); padding-top: 10px; }
 .watch-add .btn-primary .sf { width: 14px; height: 14px; }
 .watch-err { color: var(--red); font-size: calc(12.5px * var(--fs)); }
 .watch-table td { vertical-align: middle; }
-.watch-note-col { width: 40%; }
+.watch-note-col { width: 30%; }
 .watch-note { position: relative; display: flex; align-items: center; }
 .watch-note .note-input { width: 100%; min-width: 120px; }
 .watch-saved { position: absolute; right: 4px; padding: 2px 7px; border-radius: 5px; background: #2C2C2E; font-size: calc(11.5px * var(--fs)); color: var(--green); pointer-events: none; animation: popIn .15s ease-out; }
@@ -1238,3 +1238,45 @@ table tfoot td { border-top: 1px solid var(--border); padding-top: 10px; }
 .fx-demo { position: relative; display: block; padding: 8px 10px; text-align: left; font-weight: 500; }
 .fx-demo .sel-pill { width: 100%; height: 100%; }
 .fx-demo > span:last-child { position: relative; }
+
+/* ---------- Rebalance plan, what moved the portfolio, watchlist prices, dividend tax ---------- */
+.rb-form { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+.rb-form .sim-modes { margin-bottom: 0; }
+.rb-form label { display: flex; flex-direction: column; gap: 5px; font-size: calc(12.5px * var(--fs)); color: var(--muted); }
+.rb-form input[type="number"] { width: 140px; }
+.rb-form .rb-check { flex-direction: row; align-items: center; gap: 8px; padding-bottom: 9px; color: var(--text); cursor: pointer; }
+.attr-bar-h { width: 22%; min-width: 110px; }
+.attr-bar { position: relative; display: block; height: 8px; min-width: 100px; border-radius: 4px; background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat, rgba(255,255,255,.05); }
+.attr-bar i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+.attr-bar .up { left: 50%; background: var(--green); }
+.attr-bar .down { right: 50%; background: var(--red); }
+.pt-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.pt-cell input { width: 92px; padding: 5px 8px; text-align: right; font-size: calc(13px * var(--fs)); }
+.pt-cell span { font-size: calc(11px * var(--fs)); color: var(--faint); white-space: nowrap; }
+.pt-cell.hit input { box-shadow: 0 0 0 1.5px currentColor; }
+.pt-cell.hit span { color: inherit; font-weight: 600; }
+.pt-cell.hit.buy { color: var(--green); }
+.pt-cell.hit.sell { color: #FF9F0A; }
+.watch-table tr.pt-hit td { background: rgba(255,255,255,.035); }
+.div-tax { justify-content: flex-start; }
+
+/* Ticker drawer: B / S trade badges */
+.td-badge { pointer-events: none; }
+.td-badge text { font-size: 11px; font-weight: 700; }
+.td-legend b { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 4px; font-size: 10px; font-weight: 700; color: #062B14; }
+
+/* Target editor: auto-adjust */
+.dl-lock { background: none; border: none; padding: 3px; margin-right: 2px; color: var(--faint); cursor: pointer; line-height: 0; border-radius: 5px; }
+.dl-lock:hover { color: var(--text); background: var(--fill); }
+.dl-lock.on { color: var(--accent); }
+.dl-lock svg { width: 13px; height: 13px; }
+.dl-auto { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+
+/* Allocation: trades that reach the targets */
+.dl-trade { grid-column: 2 / -1; margin-top: -6px; text-align: right; font-size: calc(11.5px * var(--fs)); color: var(--muted); font-variant-numeric: tabular-nums; }
+.dl-trade.pos { color: var(--green); }
+.dl-trade.neg { color: var(--red); }
+.dl-plan { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--hairline);
+  font-size: calc(12.5px * var(--fs)); color: var(--muted); }
+.dl-plan .chart-range { margin: 0; }
+.dl-plan-sum { font-variant-numeric: tabular-nums; }

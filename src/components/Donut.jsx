@@ -1,8 +1,11 @@
 import { useRef, useState } from "react";
 import { animate, stagger } from "animejs";
-import { fmtUSD } from "../lib/portfolio.js";
+import { fmtUSD, loadPref, savePref } from "../lib/portfolio.js";
+import { balanceTargets } from "../lib/targets.js";
+import { moneyToReachTargets, planRebalance } from "../lib/rebalance.js";
+import { REBALANCE_MODES, useRebalanceMode } from "../lib/rebalanceMode.js";
 import { useAnime } from "../hooks/anime.js";
-import { CountUp } from "./common.jsx";
+import { CountUp, Icon } from "./common.jsx";
 import PieSlices, { TargetRing } from "./PieRing.jsx";
 import { useChartStyle } from "../lib/chartStyle.js";
 
@@ -17,9 +20,10 @@ const DRIFT_WARN = 5; // percentage points off target before a row is flagged
  * onToggle:  name => void, onShowAll: () => void
  * targets:   { name: % } target allocation (optional) — adds a thin outer ring and a drift column
  * onSaveTargets: targets => Promise — when given, the legend gets a "Set targets" editor
+ * cashName:  the row that is cash, for the "reach the targets by" plan under the legend
  * Slices sweep in clockwise and the total counts up (anime.js) whenever the data changes while visible.
  */
-export default function Donut({ id, items, colorOf, active, hidden, onToggle, onShowAll, targets, onSaveTargets,
+export default function Donut({ id, items, colorOf, active, hidden, onToggle, onShowAll, targets, onSaveTargets, cashName = "CASH",
   emptyText = "No data", format = v => "$" + fmtUSD(v) }) {
   const off = hidden || new Set();
   const all = items.slice().sort((a, b) => (off.has(a.name) - off.has(b.name)) || ((b.value || 0) - (a.value || 0)));
@@ -52,12 +56,33 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
   const [saving, setSaving] = useState(false);
   const editSum = edit ? Object.values(edit).reduce((s, v) => s + (+v || 0), 0) : 0;
   const editOk = edit && (Math.abs(editSum - 100) < 0.05 || editSum === 0);
-  const startEdit = () => setEdit(Object.fromEntries(all.map(p => [p.name, tgt[p.name] ? String(tgt[p.name]) : ""])));
+  // Auto-adjust: rows you type in are locked, the others share the rest so the total stays 100%.
+  // The proportions come from the targets being edited, or from the current mix when there are none.
+  const [auto, setAutoState] = useState(() => loadPref("targetAuto", true) !== false);
+  const [locked, setLocked] = useState([]);
+  const [weights, setWeights] = useState({});
+  const mix = () => Object.fromEntries(slices.map(s => [s.name, s.pct]));
+  const begin = (values, w) => { setEdit(values); setWeights(w); setLocked([]); };
+  const balance = (values, lock, name) => {
+    const r = balanceTargets(values, weights, lock, name);
+    setEdit(r.values); setLocked(r.locked);
+  };
+  const typeIn = (name, v) => {
+    const next = { ...edit, [name]: v };
+    if (auto) balance(next, [...locked.filter(n => n !== name), name], name); else setEdit(next);
+  };
+  const toggleLock = name => (locked.includes(name) ? balance(edit, locked.filter(n => n !== name), name) : setLocked([...locked, name]));
+  const setAuto = on => {
+    setAutoState(on); savePref("targetAuto", on); setLocked([]);
+    // Turned on halfway: what is typed so far becomes the proportions
+    if (on && editSum > 0) setWeights(Object.fromEntries(Object.entries(edit).map(([k, v]) => [k, +v || 0])));
+  };
+  const startEdit = () => begin(Object.fromEntries(all.map(p => [p.name, tgt[p.name] ? String(tgt[p.name]) : ""])), hasTargets ? tgt : mix());
   const fillCurrent = () => {
     // Rounded to 0.1; the rounding remainder goes to the largest slice so the sum is exactly 100
     const r = Object.fromEntries(slices.map(s => [s.name, Math.round(s.pct * 10) / 10]));
     if (slices.length) r[slices[0].name] = Math.round((r[slices[0].name] + 100 - Object.values(r).reduce((a, b) => a + b, 0)) * 10) / 10;
-    setEdit(Object.fromEntries(all.map(p => [p.name, r[p.name] != null ? String(r[p.name]) : ""])));
+    begin(Object.fromEntries(all.map(p => [p.name, r[p.name] != null ? String(r[p.name]) : ""])), mix());
   };
   const saveEdit = async () => {
     if (!editOk) return;
@@ -65,6 +90,28 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
     try { await onSaveTargets(Object.fromEntries(Object.entries(edit).filter(([, v]) => +v > 0).map(([k, v]) => [k, +v]))); setEdit(null); }
     finally { setSaving(false); }
   };
+
+  // What to trade to reach the targets (the ones being typed, once they add up), hidden rows included.
+  // A hidden tag has no value, so there is no plan until every row with a target is shown.
+  const [mode, setMode] = useRebalanceMode();
+  const planTgt = edit ? (editOk && editSum > 0 ? edit : null) : hasTargets ? tgt : null;
+  let plan = null, needs = 0;
+  const cash = all.find(p => p.name === cashName)?.value || 0;
+  if (onSaveTargets && planTgt && all.every(p => p.value != null || !(+planTgt[p.name] > 0))) {
+    const q = { items: all.filter(p => p.name !== cashName && p.value > 0), targets: planTgt, cashName, cash };
+    if (mode === "buy") needs = moneyToReachTargets(q);
+    const r = planRebalance({ ...q, mode, newMoney: needs });
+    if (!r.empty) plan = r;
+  }
+  const tradeOf = r => (!r || Math.abs(r.trade) < 0.005 ? null
+    : r.isCash ? { cls: "", text: `${r.trade > 0 ? "+" : "−"}${format(Math.abs(r.trade))}` }
+    : { cls: r.trade > 0 ? "pos" : "neg", text: `${r.trade > 0 ? "Buy" : "Sell"} ${format(Math.abs(r.trade))}` });
+  const unlisted = plan ? plan.rows.filter(r => tradeOf(r) && !all.some(p => p.name === r.name)) : [];
+  const planText = !plan ? (edit ? "Shown once the targets add up to 100%" : "Show every row that has a target to see the amounts")
+    : mode === "buy" ? (needs > 0.005 ? `Needs ${format(needs)} of new money to reach every target without selling`
+        + (cash > 0.005 && !(+planTgt[cashName] > 0) ? ` · you have ${format(cash)} in cash` : "") : "Everything is on target")
+    : mode === "sell" ? (plan.totSell > 0.005 ? `Sells ${format(plan.totSell)} of what is above target · the money stays as cash` : "Nothing is above its target")
+    : plan.totSell + plan.totBuy > 0.005 ? `Sells ${format(plan.totSell)} and buys ${format(plan.totBuy)} · no new money needed` : "Everything is on target";
 
   const ref = useRef(null);
   const sig = slices.map(s => s.name + ":" + s.pct.toFixed(3)).join("|");
@@ -88,7 +135,7 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
     <div className="donut-b" ref={ref}>
       <div className="dl-tools">
         {edit
-          ? <span>Set a target % per row · they must add up to 100%</span>
+          ? <span>{auto ? "Type a target % · the unlocked rows adjust to keep the total at 100%" : "Set a target % per row · they must add up to 100%"}</span>
           : <span>{onToggle ? `${all.length - offCount} of ${all.length} shown · click a row to hide or show it` : ""}
             {hasTargets && <> · <span className={worst >= DRIFT_WARN ? "dl-warn" : ""}>largest drift {worst.toFixed(1)}pp</span></>}</span>}
         <span className="dl-actions">
@@ -118,6 +165,7 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
           const isOff = off.has(p.name);
           const s = slices.find(x => x.name === p.name);
           const d = driftOf(p.name);
+          const t = tradeOf(plan?.rows.find(r => r.name === p.name));
           const Tag = canToggle ? "button" : "div";
           return (
             <Tag key={p.name} type={canToggle ? "button" : undefined}
@@ -132,8 +180,11 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
               <span className="dl-pct">{s ? s.pct.toFixed(1) + "%" : "–"}</span>
               {edit ? (
                 <span className="dl-tin">
+                  {auto && <button type="button" className={"dl-lock" + (locked.includes(p.name) ? " on" : "")} aria-pressed={locked.includes(p.name)}
+                    aria-label={`Lock ${p.name}`} title={locked.includes(p.name) ? "Locked: keeps its % · click to let it adjust" : "Adjusts with the rest · click to lock"}
+                    onClick={() => toggleLock(p.name)}>{locked.includes(p.name) ? <Icon.lock /> : <Icon.unlock />}</button>}
                   <input type="number" min="0" max="100" step="0.1" inputMode="decimal" placeholder="–" aria-label={`Target % for ${p.name}`}
-                    value={edit[p.name] ?? ""} onChange={e => setEdit(x => ({ ...x, [p.name]: e.target.value }))} />%
+                    value={edit[p.name] ?? ""} onChange={e => typeIn(p.name, e.target.value)} />%
                 </span>
               ) : (hasTargets || null) && (
                 <span className={"dl-tgt" + (d != null && Math.abs(d) >= DRIFT_WARN ? " dl-warn" : "")}
@@ -141,16 +192,29 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
                   {d == null ? "" : <>{tgt[p.name]}% <em>{Math.abs(d) < 0.05 ? "0.0" : (d > 0 ? "+" : "") + d.toFixed(1)}</em></>}
                 </span>
               )}
+              {t && <span className={"dl-trade " + t.cls}>{t.text}</span>}
             </Tag>
           );
         })}
       </div>
+      {onSaveTargets && (edit || hasTargets) && (
+        <div className="dl-plan">
+          <span>Reach the targets by</span>
+          <div className="chart-range seg-sm" role="group" aria-label="Trades allowed to reach the targets">
+            {REBALANCE_MODES.map(([v, l]) => (
+              <button key={v} type="button" aria-pressed={mode === v} className={"cr-btn" + (mode === v ? " active" : "")} onClick={() => setMode(v)}>{l}</button>
+            ))}
+          </div>
+          <span className="dl-plan-sum">{planText}{unlisted.map(r => ` · ${r.name}: ${tradeOf(r).text}`)}</span>
+        </div>
+      )}
       {edit && (
         <div className="dl-edit-bar">
           <span className={editOk ? "" : "dl-warn"}>Total {Math.round(editSum * 10) / 10}%{!editOk && " — must be 100% (or empty to clear)"}</span>
           <span className="dl-actions">
+            <label className="dl-auto"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />Auto-adjust</label>
             <button type="button" className="dl-reset" onClick={fillCurrent}>Use current mix</button>
-            <button type="button" className="dl-reset" onClick={() => setEdit(Object.fromEntries(all.map(p => [p.name, ""])))}>Clear</button>
+            <button type="button" className="dl-reset" onClick={() => begin(Object.fromEntries(all.map(p => [p.name, ""])), mix())}>Clear</button>
             <button type="button" className="btn-secondary" onClick={() => setEdit(null)}>Cancel</button>
             <button type="button" className="btn-primary" disabled={!editOk || saving} onClick={saveEdit}>{saving ? "Saving…" : "Save targets"}</button>
           </span>

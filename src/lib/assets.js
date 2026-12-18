@@ -60,6 +60,8 @@ export function normCryptoTx(t) {
   if (!p) return t;
   return { ...t, ticker: p.coin, assetType: "crypto", currency: p.currency, ccyDefaulted: false };
 }
+// The currency an asset is priced in, read from its quote symbol (for when there is no live quote)
+export const symbolCcy = symbol => (/^FUND:|\.BK$|-THB$/.test(symbol) ? "THB" : "USD");
 export const txSymbol = t => quoteSymbol(t.ticker, t.assetType);
 
 // Asset type for a holding whose transactions carry none (older data): ask the quote

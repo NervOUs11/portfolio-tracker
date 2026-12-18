@@ -79,16 +79,22 @@ Performance tab are written in Thai.
   the center and a legend grid below; click a legend row to hide or show it (a gold **CASH** slice is
   included); the tag view normalizes the selected tags to 100%.
 - **Target allocation** — on Current value, Asset type and Tags, **Set targets** gives each row a
-  target % (or "Use current mix"). A thin outer ring shows the target mix and each row its drift in
-  percentage points (amber at 5pp or more). Saved per portfolio to `data/targets.json`
+  target % (or "Use current mix"). With **Auto-adjust** on, typing in one row locks it and the unlocked rows share the rest in
+  proportion, so the total stays 100%. A thin outer ring shows the target mix and each row its drift in
+  percentage points (amber at 5pp or more). **Reach the targets by** Buy only / Sell only / Buy and sell shows what
+  each row would take, and the new money needed when only buying; Simulate → Rebalance uses the same choice.
+  Saved per portfolio to `data/targets.json`
 - **PNG export** — the **PNG** button saves the Allocation view on screen (donut + legend) as an image
 - **Realized P/L** — a summary card plus a panel listing every sale with proceeds, cost basis and
   P/L, filterable by year. Uses the **average cost** method (see below)
 - **Ticker detail** — click a ticker (Holdings or Watchlist) to open a drawer with its price chart
-  (3M / 1Y / all) marked with every buy, sell and split, position stats, realized P/L, note, tags
+  (All / YTD / 1Y / 6M / 3M / a single year) marked with every buy (B, below the line), sell (S, above it) and split — trades close together share a
+  badge with their count, position stats, realized P/L, note, tags
   and its trades
 - **Watchlist** (own sidebar page) — every held ticker plus tickers you watch without owning, with live
-  price, today's move and a per-ticker note (saved on blur to `data/note.json`; the list to `data/watchlist.json`)
+  price, today's move and a per-ticker note (saved on blur to `data/note.json`; the list to `data/watchlist.json`).
+  **Buy at / Sell at** prices show how far the price still has to move and light the row up once it is reached
+  (checked while the app is open; saved to `data/price_targets.json`)
 - **Tags per ticker** — add/edit/delete tags inline in the Tags column (comma-separated),
   saved to `data/tag.json`; drive the "Allocation by tag" chart
 
@@ -102,22 +108,29 @@ Performance tab are written in Thai.
   of the visible series and their latest values, as an image
 - **Overall returns** — MWR (money-weighted, XIRR, annualized) and TWR (time-weighted,
   cumulative + annualized), with a Thai explainer box (คำอธิบาย)
+- **What moved the portfolio** — each ticker's P/L in the chosen range (price + dividends before tax), its contribution
+  in percentage points and its own return, sold positions included
 - **Risk** — max drawdown, annualized volatility, best/worst day
 - **Performance by year (TWR)** — your portfolio vs QQQ vs VOO per calendar year
   (current year marked YTD)
 - **What-if benchmark** — every buy/sell mirrored into QQQ and VOO at that day's close
   (same dates, same dollars): net invested, value today, profit, return, and MWR
-- **Dividends received (estimated)** — collapsible per-year boxes with a per-stock
-  breakdown and grand total
+- **Dividends received (estimated)** — on their own Dividends page, per year, month and ticker, **after or before
+  withholding tax** (rates editable: 15% US / foreign, 10% Thai stocks by default, remembered in the browser)
+- **Next 12 months** — expected dividends, yield now and yield on cost, if every payment of the last 12 months
+  repeats a year later for the units held now
 - All explanatory notes on this tab are in **Thai**
 
 ### Simulate tab
-Position-sizing calculator with two modes (toggle at the top):
+Position-sizing calculator with three modes (toggle at the top):
 - **New buy or sell → weight** — per row: Buy or Sell, ticker + price + shares (or the total) + fee; see
   the trades, the cash left and a full before/after weight table. For a sell the total is what you
   receive after the fee; it can't exceed the shares you hold ("all" fills them in)
 - **Target weight → trades** — enter ticker + target % + price + fee; it solves how many
   shares / dollars you need to buy or sell to hit that weight
+- **Rebalance** — uses the targets saved on Holdings → Allocation (by ticker or asset type) and the new money you add to
+  work out what to trade. **Buy only** gets as close to the targets as the money allows without selling; **Sell only**
+  raises the cash you ask for from what is furthest above target, or just trims what is above it; **Buy and sell** hits them. Rows with no target are left alone; a cash target makes cash part of the plan
 - **Fee** input toggles between **% or $**; a buy's total includes it, a sell's total is after it
 - Trades **settle through your cash** — buys are paid from it and sells go back into it, so the portfolio
   total only changes by the fee (and by the difference when you sell at another price than the live
@@ -142,7 +155,7 @@ Opens a drawer next to the app; every change applies and is saved at once.
 
 ### Backup & export (sidebar)
 - **Full backup** — one `.json` file with every portfolio, transaction, the cash wallet, notes, tags,
-  watchlist and targets
+  watchlist, goals, targets and buy / sell prices
 - **Restore** — replaces all data with a backup file after a confirmation; the current data is first
   saved to `data/backups/before-restore-<time>.json`, so a restore can be undone
 - **Transactions as CSV** — the current view's transactions (Main adds a Portfolio column), with
@@ -177,6 +190,18 @@ Use a different port:
 
 ```bash
 PORT=8080 npm run dev
+```
+
+Keep the data somewhere else (e.g. to try things without touching your own):
+
+```bash
+DATA_DIR=/path/to/folder npm run dev
+```
+
+Run the tests of the calculations (no network or data needed):
+
+```bash
+npm test
 ```
 
 Then open the app, drop your CSV on the upload zone, and you're done.
@@ -273,6 +298,7 @@ portfolio-tracker/
 │   ├── components/              # Sidebar, Settings, chart shapes, Dropzone, shared bits (icons, cards…)
 │   ├── pages/                   # Activity, Holdings, Performance, Simulate
 │   └── lib/                     # CSV parsing, assets & FX, portfolio, performance, simulator, API, appearance settings
+├── test/               # tests of the calculations (npm test)
 ├── server.js           # Express server: API + Vite (dev) or dist/ (prod)
 ├── data/               # portfolios, notes, tags, price cache — gitignored
 │   ├── portfolios.json
@@ -296,7 +322,7 @@ The Express server ([server.js](server.js)) exposes:
 | Endpoint | Description |
 |---|---|
 | `GET /api/quotes?symbols=VOO,BTC-USD,FUND:K-USA-A(A)` | Live quotes: Yahoo Finance (library first, public chart endpoint as fallback when rate-limited) and Finnomena for `FUND:` symbols. Also serves the `THB=X` exchange rate. Each quote carries its `currency` and `quoteType`. |
-| `GET /api/history?symbol=VOO&from=2023-07-24` | Daily dividend/split-adjusted closes (Thai funds: NAV) + dividend events + `currency` since `from`, cached in `data/history_cache/` for 12 hours. |
+| `GET /api/history?symbol=VOO&from=2023-07-24` | Daily dividend/split-adjusted closes (Thai funds: NAV), `raw` closes not adjusted for dividends, dividend events + `currency` since `from`, cached in `data/history_cache/` for 12 hours. |
 | `GET` / `POST /api/portfolios` | List / create portfolios (`{ name, baseCurrency }`). |
 | `PATCH` / `DELETE /api/portfolios/:id` | Rename or change display currency / delete a portfolio and its files (the last one can't be deleted). |
 | `GET` / `POST /api/portfolios/:id/transactions` | Load / save a portfolio's transactions. Snapshot fields (`curValue`, `pl`) are stripped on save. |
@@ -304,6 +330,7 @@ The Express server ([server.js](server.js)) exposes:
 | `GET` / `POST /api/portfolios/:id/cash` | Legacy per-portfolio cash (`{ USD, THB }`), only read once to build the wallet. |
 | `GET` / `POST /api/notes` | Load / save per-ticker notes (`data/note.json`, `{ TICKER: "note" }`). |
 | `GET` / `POST /api/watchlist` | Load / save watched tickers (`data/watchlist.json`, `[{ ticker, type }]`). |
+| `GET` / `POST /api/price-targets` | Load / save buy and sell prices (`data/price_targets.json`, `{ <quote symbol>: { buy, sell } }`). |
 | `GET` / `POST /api/tags` | Load / save per-ticker tags (`data/tag.json`, `{ TICKER: "tag1, tag2" }`). |
 | `GET` / `POST /api/targets` | Load all allocation targets / save one set (`{ pid, kind: "ticker" \| "type" \| "tag", targets: { name: % } }`). |
 | `GET /api/backup` | Everything entered, as one backup object (portfolios, transactions, wallet, notes, tags, watchlist, targets). |
@@ -339,6 +366,9 @@ The Express server ([server.js](server.js)) exposes:
 - **Dividends** = shares held on each ex-dividend date × dividend per share (from Yahoo
   history); shown separately because the return figures already include dividends via
   adjusted prices
+- **What moved the portfolio** uses closes *not* adjusted for dividends and adds the dividends, so over the whole history
+  it equals value − net invested + dividends. Contribution = P/L ÷ the portfolio's average value in the range
+- **Rebalance, buy only**: the purchases that minimise the squared distance to the targets for the money available
 - **Simulator** settles buys and sells through cash, so the portfolio total
   only shrinks by the fee (or grows by any shortfall you'd have to add). Target-weight
   mode solves the required buy by bisection.

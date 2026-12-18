@@ -29,6 +29,8 @@ export const Icon = {
   book: () => <Svg className="ln-icon icon-book" sw={1.9}><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z" /><path d="M4 19V5M8 7h7" /></Svg>,
   close: () => <Svg className="ln-icon icon-close" sw={2}><path d="M6 6l12 12M18 6L6 18" /></Svg>,
   watchlist: () => <Svg><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></Svg>,
+  lock: () => <Svg className="ln-icon" sw={2}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></Svg>,
+  unlock: () => <Svg className="ln-icon" sw={2}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.6-1.8" /></Svg>,
   download: () => <Svg className="ln-icon" sw={2}><path d="M12 4v11M7 10l5 5 5-5" /><path d="M5 19h14" /></Svg>,
   backup: () => <Svg><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z" /><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></Svg>,
   chevLeft:() => <Svg className="ln-icon" sw={2.2}><path d="M15 6l-6 6 6 6" /></Svg>,

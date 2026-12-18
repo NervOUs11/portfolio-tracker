@@ -31,15 +31,17 @@ export async function computePerformance(txs, base = "USD") {
   for (const t of txs) tickerOf[txSymbol(t)] = t.ticker;
   const tickers = Object.keys(tickerOf); // quote symbols held at some point
   const symbols = [...new Set([...tickers, ...BENCHMARKS, FX])];
-  const fromISO = new Date(txs[0].date.getTime() - 7 * 86400000).toISOString().slice(0, 10);
+  // From just before the first trade, and at least 13 months back: the dividend forecast repeats the last year
+  const fromISO = new Date(Math.min(txs[0].date.getTime() - 7 * 86400000, Date.now() - 400 * 86400000)).toISOString().slice(0, 10);
 
   // Fetch daily history for every symbol (portfolio + benchmarks)
   const results = await Promise.allSettled(symbols.map(s => fetchHistory(s, fromISO)));
   const failed = symbols.filter((s, i) => results[i].status === "rejected");
   if (failed.length) throw new Error("no price history for: " + failed.map(s => tickerOf[s] || s).join(", "));
-  const priceMap = {}, divMap = {}, ccyOf = {};
+  const priceMap = {}, rawMap = {}, divMap = {}, ccyOf = {};
   symbols.forEach((s, i) => {
     priceMap[s] = new Map(results[i].value.series.map(x => [x.date, x.close]));
+    rawMap[s] = new Map(results[i].value.series.map(x => [x.date, x.raw ?? x.close])); // not adjusted for dividends
     divMap[s] = results[i].value.dividends || [];
     ccyOf[s] = results[i].value.currency === "THB" ? "THB" : "USD";
   });
@@ -55,11 +57,9 @@ export async function computePerformance(txs, base = "USD") {
 
   // Trading-day timeline (VOO trades every US market day); carry prices forward over gaps
   const days = [...priceMap.VOO.keys()].sort();
-  const aligned = {};
-  for (const s of symbols) {
-    let last = null;
-    aligned[s] = days.map(d => (priceMap[s].has(d) ? (last = priceMap[s].get(d)) : last));
-  }
+  const alignTo = map => { let last = null; return days.map(d => (map.has(d) ? (last = map.get(d)) : last)); };
+  const aligned = Object.fromEntries(symbols.map(s => [s, alignTo(priceMap[s])]));
+  const raw = Object.fromEntries(tickers.map(s => [s, alignTo(rawMap[s])]));
   // Quote currency → base currency factor for symbol s on day i (null i = today's live rate)
   const factor = (s, i) => {
     if (ccyOf[s] === base) return 1;
@@ -81,7 +81,7 @@ export async function computePerformance(txs, base = "USD") {
     .reduce((f, s) => f * splitFactor(s), 1);
 
   // External flows & share changes per trading day (weekend trades roll to next session)
-  const flowByIdx = new Map(), deltaByIdx = new Map(), totalPaidByIdx = new Map();
+  const flowByIdx = new Map(), deltaByIdx = new Map(), totalPaidByIdx = new Map(), symFlowByIdx = new Map();
   for (const t of txs) {
     const idx = rollIdx(t.date.toISOString().slice(0, 10));
     if (isRatioSplit(t)) continue; // no money moves, and units are already on today's basis
@@ -94,6 +94,9 @@ export async function computePerformance(txs, base = "USD") {
     totalPaidByIdx.set(idx, (totalPaidByIdx.get(idx) || 0) + ni);
     const dm = deltaByIdx.get(idx) || new Map();
     const sym = txSymbol(t);
+    const sf = symFlowByIdx.get(idx) || new Map();
+    sf.set(sym, (sf.get(sym) || 0) + flow);
+    symFlowByIdx.set(idx, sf);
     const units = (t.shares || 0) * laterSplitFactor(t);
     dm.set(sym, (dm.get(sym) || 0) + (isSell ? -units : units));
     deltaByIdx.set(idx, dm);
@@ -114,6 +117,9 @@ export async function computePerformance(txs, base = "USD") {
   const benchShares = Object.fromEntries(BENCHMARKS.map(b => [b, 0]));
   const yearTWR = {}, etfYearTWR = Object.fromEntries(BENCHMARKS.map(b => [b, {}]));
   const xirrFlows = [], chart = [], dailyR = [], divBySym = {}, divByYear = {}, divEvents = [];
+  // Daily P/L per symbol, one entry per chart point: price change, dividends, and the money at work
+  const contrib = Object.fromEntries(tickers.map(s => [s, { ticker: tickerOf[s], price: [], div: [], cap: [] }]));
+  const worth = {};
   let twr = 1, prevV = 0, cumFlow = 0, cumTotalPaid = 0, ddIndex = 1, ddPeak = 1, maxDD = 0;
 
   for (let i = 0; i < days.length; i++) {
@@ -135,12 +141,26 @@ export async function computePerformance(txs, base = "USD") {
         divBySym[name] = (divBySym[name] || 0) + amt;
         divByYear[year] = divByYear[year] || {};
         divByYear[year][name] = (divByYear[year][name] || 0) + amt;
-        divEvents.push({ d: days[i], sym: name, shares: sh, perShare: dv.amount * factor(dv.sym, i), amount: amt });
+        divEvents.push({ d: days[i], sym: name, symbol: dv.sym, shares: sh, perShare: dv.amount * factor(dv.sym, i), amount: amt });
       }
     }
     let V = 0;
     for (const [sym, sh] of sharesNow) {
       if (sh > 1e-9) { const p = aligned[sym][i]; if (p) V += sh * p * factor(sym, i); }
+    }
+    if (i >= firstFlowIdx) {
+      const sf = symFlowByIdx.get(i);
+      for (const s of tickers) {
+        const c = contrib[s], cap = (worth[s] || 0) + (sf?.get(s) || 0), sh = sharesNow.get(s) || 0, p = raw[s][i];
+        // No price yet: carry the money at cost instead of showing a loss
+        const now = sh > 1e-9 ? (p ? sh * p * factor(s, i) : cap) : 0;
+        c.price.push(now - cap); c.cap.push(Math.max(0, cap)); c.div.push(0);
+        worth[s] = now;
+      }
+      if (divs) for (const dv of divs) {
+        const sh = sharesNow.get(dv.sym) || 0, d = contrib[dv.sym].div;
+        if (sh > 1e-9) d[d.length - 1] += sh * dv.amount * factor(dv.sym, i);
+      }
     }
     const twrBefore = twr;
     const base = prevV + F;
@@ -207,7 +227,8 @@ export async function computePerformance(txs, base = "USD") {
     twrAnnual: yearsSpan > 0 ? Math.pow(twr, 1 / yearsSpan) - 1 : null,
     mine, bench, netInvested, yearsSpan,
     since: days[firstFlowIdx], currentYear: String(today.getUTCFullYear()),
-    chart, maxDD, vol, best, worst, divBySym, divByYear, divEvents, divTotal, base,
+    chart, maxDD, vol, best, worst, divBySym, divByYear, divEvents, divTotal, base, contrib,
+    divHist: Object.fromEntries(tickers.map(s => [s, { currency: ccyOf[s], events: divMap[s] }])),
   };
 }
 
@@ -245,6 +266,27 @@ export function rangeTWR(pts) {
   const ret = (end, start) => (start > 0 ? end / start - 1 : null);
   const mine = ret(b.twr, a.tp), qqq = ret(b.qqqP, a.qqqPp), voo = ret(b.vooP, a.vooPp);
   return { yrs, mine, qqq, voo, mineAnn: ann(mine), qqqAnn: ann(qqq), vooAnn: ann(voo) };
+}
+
+/**
+ * What each ticker added or cost over part of the chart. `pts` is a slice of `chart` (filterChart).
+ *   price + div = pl, in the base currency (dividends before tax, currency moves included)
+ *   contrib = pl ÷ the portfolio's average money at work in the range; adds up to `ret`
+ *   own     = the ticker's own time-weighted return on the days it was held
+ */
+export function attribution(contrib, chart, pts) {
+  const from = chart.indexOf(pts[0]), to = chart.indexOf(pts[pts.length - 1]);
+  const sum = a => { let s = 0; for (let i = from; i <= to; i++) s += a[i]; return s; };
+  const list = Object.entries(contrib);
+  const avgCap = list.reduce((s, [, c]) => s + sum(c.cap), 0) / (to - from + 1);
+  const rows = list.map(([symbol, c]) => {
+    const price = sum(c.price), div = sum(c.div), pl = price + div;
+    let held = 0, own = 1;
+    for (let i = from; i <= to; i++) if (c.cap[i] > 0.005) { held++; own *= Math.max(0, 1 + (c.price[i] + c.div[i]) / c.cap[i]); }
+    return { symbol, ticker: c.ticker, price, div, pl, held, contrib: avgCap > 0 ? pl / avgCap * 100 : null, own: held ? (own - 1) * 100 : null };
+  }).filter(r => r.held || Math.abs(r.pl) > 0.005).sort((a, b) => b.pl - a.pl);
+  const total = rows.reduce((s, r) => s + r.pl, 0);
+  return { rows, total, ret: avgCap > 0 ? total / avgCap * 100 : null, from: pts[0].d, to: pts[pts.length - 1].d };
 }
 
 /** Monthly TWR returns: { "2024": { 0: r, 1: r … }, … } for the portfolio and both benchmarks. */
