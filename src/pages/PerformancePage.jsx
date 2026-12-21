@@ -7,6 +7,7 @@ import { useAnime } from "../hooks/anime.js";
 import { Card, Icon, InfoTip, SectionHead, ViewTabs, Drawer, showTip, hideTip } from "../components/common.jsx";
 import SeriesShape, { SideLine } from "../components/SeriesShape.jsx";
 import { useChartStyle } from "../lib/chartStyle.js";
+import Attribution from "../components/Attribution.jsx";
 import Select from "../components/Select.jsx";
 import StreakSprite, { streakSprite } from "../components/StreakSprite.jsx";
 import { exportSvgPng, today } from "../lib/exportImage.js";
@@ -133,6 +134,10 @@ function PerformanceContent({ P, active, streakStyle, onStyle }) {
               value={timing == null ? null : timing * 100} format={v => (v >= 0 ? "+" : "") + v.toFixed(2) + " pp"}
               delta={timing == null ? "" : timing >= 0 ? "timing helped" : "timing hurt"} deltaCls={plClass(timing)} />
           </div>
+        </section>
+
+        <section>
+          <Attribution P={P} fmtDate={fmtDate} />
         </section>
 
         <section>

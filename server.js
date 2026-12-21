@@ -9,7 +9,8 @@ const yahooFinance = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = process.env.PORT || 3000;
-const DATA_DIR = path.join(__dirname, "data");
+// Where everything is stored; DATA_DIR=… points it at another folder (e.g. to try things on test data)
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, "data");
 
 // 5 MB for normal saves; /api/restore parses its own (larger) body
 const jsonBody = express.json({ limit: "5mb" });
@@ -308,7 +309,7 @@ app.get("/api/quotes", async (req, res) => {
 
 // ---- Historical daily closes (for the Performance tab and FX conversion) ----
 // GET /api/history?symbol=VOO&from=2023-07-24 → { series: [{date, close}, …], dividends, splits, currency }
-// Yahoo: dividend/split-adjusted closes. Thai funds: daily NAV. Cached in data/history_cache/ for 12h
+// Yahoo: dividend/split-adjusted closes, plus `raw` (split-adjusted only). Thai funds: daily NAV. Cached in data/history_cache/ for 12h
 // (only a cache: safe to delete, it is refetched on demand).
 const HIST_DIR = path.join(DATA_DIR, "history_cache");
 // The cache used to live in data/history/ — move it over once instead of refetching everything
@@ -331,7 +332,7 @@ app.get("/api/history", async (req, res) => {
   const file = path.join(HIST_DIR, symbol.replace(/[^A-Z0-9.\-=]/g, "_") + ".json");
 
   const cached = readJSON(file, null);
-  if (cached?.v === 5 && cached.fromSec <= fromSec && Date.now() - cached.fetchedAt < 12 * 3600e3)
+  if (cached?.v === 6 && cached.fromSec <= fromSec && Date.now() - cached.fetchedAt < 12 * 3600e3)
     return res.json(cached);
 
   try {
@@ -355,7 +356,7 @@ app.get("/api/history", async (req, res) => {
       const close = result?.indicators?.quote?.[0]?.close || [];
       const adj = result?.indicators?.adjclose?.[0]?.adjclose;
       series = ts
-        .map((t, i) => ({ date: new Date(t * 1000).toISOString().slice(0, 10), close: adj?.[i] ?? close[i] }))
+        .map((t, i) => ({ date: new Date(t * 1000).toISOString().slice(0, 10), close: adj?.[i] ?? close[i], raw: close[i] ?? adj?.[i] }))
         .filter(x => x.close != null);
       dividends = Object.values(result?.events?.dividends || {})
         .map(d => ({ date: new Date(d.date * 1000).toISOString().slice(0, 10), amount: d.amount }))
@@ -368,7 +369,7 @@ app.get("/api/history", async (req, res) => {
       currency = result?.meta?.currency || "USD";
     }
     if (!series.length) throw new Error("no data");
-    const payload = { v: 5, symbol, fromSec, fetchedAt: Date.now(), currency, series, dividends, splits };
+    const payload = { v: 6, symbol, fromSec, fetchedAt: Date.now(), currency, series, dividends, splits };
     writeJSON(file, payload);
     res.json(payload);
   } catch (e) {
@@ -568,6 +569,26 @@ app.post("/api/watchlist", (req, res) => {
   res.json(list);
 });
 
+// ---- Buy / sell prices in data/price_targets.json ({ <quote symbol>: { buy, sell } }) — shared by all portfolios ----
+const PRICE_TARGET_FILE = path.join(DATA_DIR, "price_targets.json");
+function cleanPriceTargets(body) {
+  const out = {};
+  for (const [k, v] of Object.entries(body && typeof body === "object" ? body : {})) {
+    const sym = String(k).trim().toUpperCase(), t = {};
+    for (const side of ["buy", "sell"]) if (isFinite(+v?.[side]) && +v[side] > 0) t[side] = +v[side];
+    if (sym && Object.keys(t).length) out[sym] = t;
+  }
+  return out;
+}
+
+app.get("/api/price-targets", (req, res) => res.json(readJSON(PRICE_TARGET_FILE, {})));
+
+app.post("/api/price-targets", (req, res) => {
+  const all = cleanPriceTargets(req.body);
+  writeJSON(PRICE_TARGET_FILE, all);
+  res.json(all);
+});
+
 // ---- Target allocation in data/targets.json — per portfolio (Main = "__all__"), per view ----
 // { <portfolio id>: { ticker: { VOO: 40, … }, type: { ETF: 50, … }, tag: { Core: 60, … } }, … }
 const TARGET_FILE = path.join(DATA_DIR, "targets.json");
@@ -638,7 +659,7 @@ function collectBackup() {
     index, portfolios,
     wallet: readJSON(WALLET_FILE, null), notes: readJSON(NOTE_FILE, {}), tags: readJSON(TAG_FILE, {}),
     watchlist: readJSON(WATCH_FILE, []), targets: readJSON(TARGET_FILE, {}),
-    goals: readJSON(GOAL_FILE, {}),
+    goals: readJSON(GOAL_FILE, {}), priceTargets: readJSON(PRICE_TARGET_FILE, {}),
   };
 }
 
@@ -685,6 +706,7 @@ app.post("/api/restore", express.json({ limit: "50mb" }), (req, res) => {
   writeJSON(WATCH_FILE, Array.isArray(b.watchlist) ? b.watchlist : []);
   writeJSON(TARGET_FILE, b.targets && typeof b.targets === "object" ? b.targets : {});
   writeJSON(GOAL_FILE, b.goals && typeof b.goals === "object" ? b.goals : {});
+  writeJSON(PRICE_TARGET_FILE, cleanPriceTargets(b.priceTargets));
   res.json({ ok: true, portfolios: ids.length, safetyCopy: `data/backups/before-restore-${stamp}.json` });
 });
 

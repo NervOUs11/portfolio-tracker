@@ -5,11 +5,14 @@ import { ccySym } from "../lib/assets.js";
 import { newBuyRow, newTgtRow, simulateTrades, solveTargets } from "../lib/sim.js";
 import { useAnime } from "../hooks/anime.js";
 import { CountUp, Hint } from "../components/common.jsx";
+import RebalancePlan from "../components/RebalancePlan.jsx";
 import { SuggestInput } from "../components/Select.jsx";
 
-export default function SimulatePage({ active, holdings, cashBase, base }) {
+const MODES = [["buy", "New buy or sell"], ["target", "Target weight"], ["plan", "Rebalance"]];
+
+export default function SimulatePage({ active, holdings, cashBase, base, targets, onOpenTargets }) {
   const usd = v => fmtMoney(v, base);
-  const [mode, setModeState] = useState(() => (loadPref("simMode", "buy") === "target" ? "target" : "buy"));
+  const [mode, setModeState] = useState(() => { const m = loadPref("simMode", "buy"); return MODES.some(x => x[0] === m) ? m : "buy"; });
   const setMode = m => { setModeState(m); savePref("simMode", m); };
   const [buyRows, setBuyRows] = useState(() => [newBuyRow()]);
   const [tgtRows, setTgtRows] = useState(() => [newTgtRow()]);
@@ -44,15 +47,19 @@ export default function SimulatePage({ active, holdings, cashBase, base }) {
     if (last && rows.length > 1) animate(last, { opacity: { from: 0, to: 1 }, y: { from: -10, to: 0 }, duration: 380, ease: "outQuart" });
   }, [rows.length, mode], active);
 
+  const tabs = (
+    <div className="sim-modes">
+      {MODES.map(([k, l]) => <button key={k} type="button" aria-pressed={mode === k} className={"sim-mode-btn" + (mode === k ? " active" : "")} onClick={() => setMode(k)}>{l}</button>)}
+    </div>
+  );
+  if (mode === "plan") return <>{tabs}<RebalancePlan key={base} holdings={holdings} cashBase={cashBase} base={base} targets={targets} onOpenTargets={onOpenTargets} /></>;
+
   return (
     <>
+      {tabs}
       <section>
         <h2>Simulate trades <span style={{ color: "var(--muted)", fontWeight: 500, fontSize: "calc(13px * var(--fs))" }}>· amounts in {base}</span></h2>
         <div className="panel">
-          <div className="sim-modes">
-            <button className={"sim-mode-btn" + (mode === "buy" ? " active" : "")} onClick={() => setMode("buy")}>New buy or sell</button>
-            <button className={"sim-mode-btn" + (mode === "target" ? " active" : "")} onClick={() => setMode("target")}>Target weight</button>
-          </div>
           <div ref={rowsRef}>
             {rows.map(r => (
               <SimRow key={r.id} row={r} mode={mode} tickers={holdings.map(p => p.ticker)} held={heldOf(r.ticker)} removable={rows.length > 1} sym={ccySym(base)}

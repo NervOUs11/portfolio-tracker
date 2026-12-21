@@ -3,6 +3,7 @@ import { animate, stagger } from "animejs";
 import { fmtMoney, fmtPct, plClass } from "../lib/portfolio.js";
 import { ASSET_TYPES, quoteSymbol } from "../lib/assets.js";
 import * as api from "../lib/api.js";
+import { targetStatus, setPriceTarget } from "../lib/priceTargets.js";
 import { useAnime } from "../hooks/anime.js";
 import { Icon, Hint, SectionHead } from "../components/common.jsx";
 import Select from "../components/Select.jsx";
@@ -62,6 +63,19 @@ export default function WatchlistPage({ active, holdings, notes, setNotes, refre
   };
   const remove = r => saveWatch(watch.filter(w => w.ticker !== r.ticker));
 
+  // Buy / sell prices, keyed by quote symbol. The ref holds the latest map, so quick edits don't undo each other.
+  const [prices, setPrices] = useState({});
+  const pricesRef = useRef(prices);
+  const putPrices = p => { pricesRef.current = p; setPrices(p); };
+  useEffect(() => { api.loadPriceTargets().then(p => putPrices(p || {})); }, []);
+  const savePrice = async (symbol, side, value) => {
+    const next = setPriceTarget(pricesRef.current, symbol, side, value);
+    putPrices(next);
+    await api.savePriceTargets(next);
+  };
+  const statusOf = r => ["buy", "sell"].map(s => targetStatus(s, prices[r.symbol]?.[s], quotes[r.symbol]?.price));
+  const reached = rows.filter(r => statusOf(r).some(s => s?.hit)).length;
+
   // Notes save per row when the field loses focus
   const saveNote = async (t, text) => {
     const next = { ...notes };
@@ -77,10 +91,11 @@ export default function WatchlistPage({ active, holdings, notes, setNotes, refre
 
   return (
     <section>
-      <SectionHead title="Watchlist" sub={`${rows.filter(r => r.held).length} held · ${rows.filter(r => !r.held).length} watching`}
+      <SectionHead title="Watchlist" sub={`${rows.filter(r => r.held).length} held · ${rows.filter(r => !r.held).length} watching${reached ? ` · ${reached} at your price` : ""}`}
         infoTitle="Watchlist" info={<>
           <p>Every ticker you hold in this portfolio, plus tickers you add to keep an eye on without owning them.</p>
-          <p>Notes are saved when you leave the field. The watch list and notes are shared by all portfolios.</p>
+          <p><b>Buy at / Sell at</b> — prices you are waiting for, in the asset's own currency. Below each is how far the price still has to move; the row lights up once it is at or below your buy price, or at or above your sell price. The app only checks while it is open.</p>
+          <p>Notes are saved when you leave the field. The watch list, prices and notes are shared by all portfolios.</p>
         </>} />
       <div className="panel">
         <form className="watch-add" onSubmit={add}>
@@ -95,20 +110,23 @@ export default function WatchlistPage({ active, holdings, notes, setNotes, refre
           <table className="watch-table" ref={tableRef}>
             <thead>
               <tr>
-                <th className="left">Ticker</th><th className="left">Type</th><th>Price</th><th>Today</th>
+                <th className="left">Ticker</th><th className="left">Type</th><th>Price</th><th>Today</th><th>Buy at</th><th>Sell at</th>
                 <th className="left watch-note-col">Note</th><th />
               </tr>
             </thead>
             <tbody>
               {rows.length ? rows.map(r => {
-                const q = quotes[r.symbol];
+                const q = quotes[r.symbol], [buy, sell] = statusOf(r);
                 return (
-                  <tr key={r.symbol}>
+                  <tr key={r.symbol} className={buy?.hit || sell?.hit ? "pt-hit" : ""}>
                     <td className="ticker left"><button type="button" className="ticker-link" onClick={() => onOpenTicker?.(r.ticker, r.type)}>{r.ticker}</button>
                       {r.held ? <span className="watch-tag held">Held</span> : <span className="watch-tag">Watching</span>}</td>
                     <td className="left"><AssetBadge type={r.type} /></td>
                     <td>{q?.price != null ? fmtMoney(q.price, ccyOf(q)) : "–"}</td>
                     <td className={plClass(q?.changePercent)}>{fmtPct(q?.changePercent ?? null)}</td>
+                    {[["buy", buy], ["sell", sell]].map(([side, st]) => (
+                      <td key={side}><PriceField side={side} ticker={r.ticker} value={prices[r.symbol]?.[side]} status={st} onSave={v => savePrice(r.symbol, side, v)} /></td>
+                    ))}
                     <td className="left"><NoteField ticker={r.ticker} value={notes[r.ticker] || ""} onSave={saveNote} /></td>
                     <td className="watch-actions">
                       {r.watched && !r.held &&
@@ -116,7 +134,7 @@ export default function WatchlistPage({ active, holdings, notes, setNotes, refre
                     </td>
                   </tr>
                 );
-              }) : <tr><td colSpan={6} className="empty">Add a ticker above to start watching it</td></tr>}
+              }) : <tr><td colSpan={8} className="empty">Add a ticker above to start watching it</td></tr>}
             </tbody>
           </table>
         </div>
@@ -125,6 +143,29 @@ export default function WatchlistPage({ active, holdings, notes, setNotes, refre
         </Hint>
       </div>
     </section>
+  );
+}
+
+/** One waiting price: saved on blur or Enter, empty clears it. */
+function PriceField({ side, ticker, value, status, onSave }) {
+  const shown = value ? String(value) : "";
+  const [draft, setDraft] = useState(shown);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setDraft(shown), [shown]);
+  const commit = async e => {
+    const v = e.target.value;
+    if (v === shown) return;
+    if (v !== "" && !(+v > 0)) { setDraft(shown); return; }
+    try { await onSave(v); setFailed(false); } catch { setFailed(true); }
+  };
+  const label = failed ? "not saved" : !status ? "" : status.hit ? (side === "buy" ? "at buy price" : "at sell price") : `${fmtPct(status.pct)} to go`;
+  return (
+    <span className={`pt-cell ${side}` + (status?.hit ? " hit" : "")}>
+      <input type="number" min="0" step="any" inputMode="decimal" placeholder="–" aria-label={`${side === "buy" ? "Buy" : "Sell"} price for ${ticker}`}
+        value={draft} onChange={e => setDraft(e.target.value)} onBlur={commit}
+        onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); else if (e.key === "Escape") setDraft(shown); }} />
+      {label && <span>{label}</span>}
+    </span>
   );
 }
 

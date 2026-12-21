@@ -445,10 +445,11 @@ export default function App() {
                 <WatchlistPage active={tab === "tab-watchlist"} holdings={holdings} notes={notes} setNotes={setNotes} refreshKey={refreshKey} onOpenTicker={openTicker} />
               </div>
               <div className={"tab-page" + (tab === "tab-dividends" ? " active" : "")} ref={el => (pageRefs.current["tab-dividends"] = el)}>
-                <DividendsPage active={tab === "tab-dividends"} perf={perf} />
+                <DividendsPage active={tab === "tab-dividends"} perf={perf} holdings={holdings} cv={cv} />
               </div>
               <div className={"tab-page" + (tab === "tab-simulate" ? " active" : "")} ref={el => (pageRefs.current["tab-simulate"] = el)}>
-                <SimulatePage active={tab === "tab-simulate"} holdings={holdings} cashBase={cashBase} base={base} />
+                <SimulatePage active={tab === "tab-simulate"} holdings={holdings} cashBase={cashBase} base={base}
+                  targets={targets[activeId]} onOpenTargets={() => setTab("tab-holdings")} />
               </div>
               <div className={"tab-page" + (tab === "tab-goals" ? " active" : "")} ref={el => (pageRefs.current["tab-goals"] = el)}>
                 <GoalsPage active={tab === "tab-goals"} pid={activeId} goals={goals[activeId] || EMPTY} onSave={saveGoals}

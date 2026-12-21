@@ -278,6 +278,7 @@ function AllocationCube({ holdings, tags, cashBase, active, money, targets = {},
         <p><b>Invested</b> — cost basis per ticker. <b>Current value</b> — live value per ticker. Hiding a ticker hides it on both.</p>
         <p><b>Asset type</b> — stocks, ETFs, Thai funds, crypto and cash.</p>
         <p><b>Targets</b> — on Current value, Asset type and Tags, press <b>Set targets</b> to give each row a target %. The thin outer ring shows the target mix and each row its drift in percentage points (amber at 5pp or more). Targets are saved per portfolio.</p>
+        <p><b>Reach the targets by</b> — choose <b>Buy only</b>, <b>Sell only</b> or <b>Buy and sell</b>, and each row shows how much that takes (before fees and tax). Rows with no target are left alone. The same choice is used in <b>Simulate → Rebalance</b>, where you can enter an amount of money and a fee.</p>
         <p><b>Tags</b> — only the tags you select are charted, normalized to 100% among themselves. A stock with several selected tags splits its value equally across them; stocks with no selected tag are excluded. Cash appears as its own slice.</p>
         <p>Click a legend row to hide or show it; hover a row or slice to see its amount. Switch views with the tabs, the arrows, ← → keys, or a swipe.</p>
       </>}>
@@ -425,7 +426,7 @@ function TagPie({ holdings, tags, cashBase, active, money, targets, onSaveTarget
   if (cashBase > 0.005 && selected.has("Cash")) tagVal.Cash = (tagVal.Cash || 0) + cashBase;
   // Every tag gets a legend row; a hidden tag has no value (values depend on which tags are selected)
   return <Donut id="donutTag" active={active} colorOf={colorOf} format={money}
-    hidden={unchecked} onToggle={toggle} onShowAll={showAll} targets={targets} onSaveTargets={onSaveTargets}
+    hidden={unchecked} onToggle={toggle} onShowAll={showAll} targets={targets} onSaveTargets={onSaveTargets} cashName="Cash"
     items={list.map(name => ({ name, value: selected.has(name) ? tagVal[name] || 0 : null }))} />;
 }
 
@@ -441,7 +442,7 @@ function TypePie({ holdings, cashBase, active, money, targets, onSaveTargets }) 
   const colorOf = name => name === "Cash" ? CASH_COLOR
     : assetColor(ASSET_TYPES.find(a => a.label === name)?.id);
   return <Donut id="donutType" active={active} colorOf={colorOf} format={money}
-    hidden={unchecked} onToggle={toggle} onShowAll={showAll} targets={targets} onSaveTargets={onSaveTargets}
+    hidden={unchecked} onToggle={toggle} onShowAll={showAll} targets={targets} onSaveTargets={onSaveTargets} cashName="Cash"
     items={Object.entries(val).map(([name, value]) => ({ name, value }))} />;
 }
 

@@ -98,6 +98,8 @@ export const loadGoals = () => getJSON("/api/goals", {});
 export const saveGoals = (pid, goals) => postJSON("/api/goals", { pid, goals });
 export const loadWatchlist =() => getJSON("/api/watchlist", []);
 export const saveWatchlist = list => postJSON("/api/watchlist", list);
+export const loadPriceTargets = () => getJSON("/api/price-targets", {});
+export const savePriceTargets = t => postJSON("/api/price-targets", t);
 export const loadTags = () => getJSON("/api/tags", {});
 export const saveTags = t => postJSON("/api/tags", t).catch(() => {});
 
