@@ -14,7 +14,8 @@ const W = 520, H = 220, PAD = { l: 8, r: 8, t: 12, b: 22 };
 const DAY = 86400000;
 const iso = d => d.toISOString().slice(0, 10);
 // Brighter than the green / red of the price line, and outlined in white, so trades stand out on either
-const MARK = { Buy: "#4DFF88", Sell: "#FF2D3F", Split: "#D06BFF" };
+// Brighter than the tags so they stand out on the line; a colour picked in Settings wins
+const MARK = { Buy: "var(--u-buy, #4DFF88)", Sell: "var(--u-sell, #FF2D3F)", Split: "var(--u-split, #D06BFF)" };
 
 const BADGE = { r: 8, gap: 19, near: 26 }; // half height, distance from the line, how close trades share a badge
 /**
@@ -186,7 +187,7 @@ function PriceChart({ hist, trades, range, qMoney }) {
 
   if (hist.status === "loading") return <div className="td-chart td-empty"><span className="spinner" /></div>;
   if (!geo) return <div className="td-chart td-empty">No price history available</div>;
-  const color = geo.up ? "#30D158" : "#FF453A";
+  const color = geo.up ? "var(--green)" : "var(--red)";
   const onMove = e => {
     const r = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width * W;
@@ -211,10 +212,10 @@ function PriceChart({ hist, trades, range, qMoney }) {
         {geo.labels.map((l, k) => (
           <text key={k} x={l.x} y={H - 6} className="axis-text" textAnchor={k === 0 ? "start" : k === 2 ? "end" : "middle"}>{l.d}</text>
         ))}
-        {hover != null && <line x1={geo.X(hover)} x2={geo.X(hover)} y1={PAD.t} y2={H - PAD.b} stroke="rgba(235,235,245,.3)" />}
+        {hover != null && <line x1={geo.X(hover)} x2={geo.X(hover)} y1={PAD.t} y2={H - PAD.b} stroke="rgba(var(--label),.3)" />}
         {geo.badges.map((b, k) => (
           <g key={k} className="td-badge">
-            <line x1={b.x} x2={b.x} y1={b.y0} y2={b.y} stroke="#fff" strokeWidth="1.2" />
+            <line x1={b.x} x2={b.x} y1={b.y0} y2={b.y} stroke="var(--text)" strokeWidth="1.2" />
             <rect x={b.x - b.w / 2} y={b.y - BADGE.r} width={b.w} height={BADGE.r * 2} rx="4" fill={MARK[b.side]} stroke="#fff" strokeWidth="1.2" />
             <text x={b.x} y={b.y + 3.8} textAnchor="middle" fill={b.side === "Sell" ? "#fff" : "#062B14"}>{b.label}</text>
           </g>

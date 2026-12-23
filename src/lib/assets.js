@@ -1,10 +1,11 @@
 // ---------- Asset types, quote symbols, currencies & FX conversion (pure) ----------
 
+// The colours come from the theme or Settings (TEXT_COLORS in appearance.js)
 export const ASSET_TYPES = [
-  { id: "stock",  label: "Stock",     placeholder: "AAPL / PTT.BK", color: "#0A84FF" },
-  { id: "etf",    label: "ETF",       placeholder: "VOO",           color: "#30D158" },
-  { id: "fund",   label: "Thai fund", placeholder: "K-USA-A(A)",    color: "#BF5AF2" },
-  { id: "crypto", label: "Crypto",    placeholder: "BTC",           color: "#FF9F0A" },
+  { id: "stock",  label: "Stock",     placeholder: "AAPL / PTT.BK", color: "var(--type-stock)" },
+  { id: "etf",    label: "ETF",       placeholder: "VOO",           color: "var(--type-etf)" },
+  { id: "fund",   label: "Thai fund", placeholder: "K-USA-A(A)",    color: "var(--type-fund)" },
+  { id: "crypto", label: "Crypto",    placeholder: "BTC",           color: "var(--type-crypto)" },
 ];
 export const assetLabel = id => ASSET_TYPES.find(a => a.id === id)?.label ?? "Stock";
 export const assetColor = id => ASSET_TYPES.find(a => a.id === id)?.color ?? "#8E8E93";

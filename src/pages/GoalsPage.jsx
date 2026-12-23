@@ -201,7 +201,7 @@ export default function GoalsPage({ active, pid, goals, onSave, curValue, cashBa
           <ProjectionChart pv={pv} monthly={monthly} ret={ret} target={target} n={n} reachIn={reachIn} ccy={g.currency} active={active} />
           <div className="chart-legend">
             <span className="lg-chip lg-main"><i style={{ background: C.v }} />Expected</span>
-            <span className="lg-chip"><i style={{ background: "rgba(10,132,255,.35)" }} />±{SPREAD}% / yr</span>
+            <span className="lg-chip"><i style={{ background: "color-mix(in srgb, var(--chart-main) 35%, transparent)" }} />±{SPREAD}% / yr</span>
             <span className="lg-chip"><i style={{ background: C.inv }} />Money added only</span>
             <span className="lg-chip"><i style={{ background: C.voo }} />Target</span>
           </div>

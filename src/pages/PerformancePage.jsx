@@ -379,7 +379,7 @@ function MonthlyHeatmap({ chart, currentYear }) {
   const cell = r => {
     if (r == null) return {};
     const a = Math.min(1, Math.abs(r) / 0.1) * 0.75 + 0.1;
-    return { background: r >= 0 ? `rgba(48,209,88,${a})` : `rgba(255,69,58,${a})` };
+    return { background: `color-mix(in srgb, var(${r >= 0 ? "--green" : "--red"}) calc(${(a * 100).toFixed(1)}% * var(--heat)), transparent)` };
   };
   const tip = (e, y, m) => {
     const line = (k, label) => {
@@ -600,7 +600,7 @@ function ValueChart({ chart: full, active, base }) {
                 title: "Portfolio value over time",
                 subtitle: `${rangeLabel} · ${mode === "mwr" ? "Money-weighted" : "Time-weighted"} · ${subViews.opts.find(o => o[0] === subViews.value)?.[1]} · ${base}`,
                 legend: LEGEND_ORDER.map(k => shown.find(x => x.key === k)).filter(Boolean)
-                  .map(x => ({ color: x.color === C.inv ? "rgba(235,235,245,.6)" : x.color, label: x.label, value: fmtVal(rows[rows.length - 1][x.key]).replace(/<[^>]+>/g, "") })),
+                  .map(x => ({ color: x.color === C.inv ? "var(--muted)" : x.color, label: x.label, value: fmtVal(rows[rows.length - 1][x.key]).replace(/<[^>]+>/g, "") })),
               });
             }}><Icon.download /> PNG</button>
         </div>
@@ -640,7 +640,7 @@ function ValueChart({ chart: full, active, base }) {
             {geo.grid.map((g, i) => (
               <g key={i}>
                 <line x1={padL} y1={g.y} x2={W - padR} y2={g.y}
-                  stroke={refLine != null && Math.abs(g.v - refLine) < 1e-9 ? "rgba(235,235,245,.35)" : C.grid} />
+                  stroke={refLine != null && Math.abs(g.v - refLine) < 1e-9 ? "rgba(var(--label),.35)" : C.grid} />
                 <text x={padL - 8} y={g.y + 4} textAnchor="end" className="axis-text">{fmtAxis(g.v)}</text>
               </g>
             ))}

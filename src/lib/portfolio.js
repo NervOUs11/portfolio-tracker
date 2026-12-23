@@ -21,10 +21,13 @@ export const fmtMoney = (n, ccy = "USD") => n == null ? "–" : (n < 0 ? "-" : "
 export const COLORS = ["#0A84FF","#30D158","#FF9F0A","#BF5AF2","#FF375F","#64D2FF","#FFD60A","#5E5CE6","#63E6E2","#FF453A","#AC8E68","#32ADE6"];
 export const CASH_COLOR = "#FFD60A";
 export const UNTAGGED_COLOR = "#8E8E93";
+/** A see-through step of a CSS colour variable: tint("--green", 0.4) */
+export const tint = (name, alpha) => `color-mix(in srgb, var(${name}) ${+(alpha * 100).toFixed(1)}%, transparent)`;
+// CSS variables follow the theme
 export const CHART_COLORS = {
-  v: "#0A84FF", inv: "rgba(235,235,245,.45)", qqq: "#FF9F0A", voo: "#30D158",
-  grid: "rgba(235,235,245,.14)", axis: "rgba(235,235,245,.5)",
-  cursor: "rgba(235,235,245,.35)", dotStroke: "#1C1C1E",
+  v: "var(--chart-main)", inv: "rgba(var(--label),.45)", qqq: "var(--chart-qqq)", voo: "var(--chart-voo)",
+  grid: "rgba(var(--label),.14)", axis: "rgba(var(--label),.5)",
+  cursor: "rgba(var(--label),.35)", dotStroke: "var(--panel)",
 };
 
 // ---------- Money of one transaction (fills gaps when a CSV lacks a column) ----------

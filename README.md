@@ -138,12 +138,17 @@ Position-sizing calculator with three modes (toggle at the top):
 
 ### Settings (sidebar)
 Opens a drawer next to the app; every change applies and is saved at once.
-- **Sidebar** — for the selected portfolio and the selected menu item separately: a color (eight presets or
+- **Theme** — seven dark (Default, Crimson, Copper, Indigo, Lagoon, Nebula, Velvet) and four light (Lilac, Matcha,
+  Sand, Sorbet). The text, profit / loss, tag and sidebar
+  highlight colors change with it, except the ones you picked yourself
+- **Colors** — pick your own main text, link, profit, loss, buy / sell / split, asset type and tag colors, each with a
+  reset to the theme's color. They also color the matching charts and heatmaps
+- **Sidebar** — for the selected portfolio and the selected menu item separately: a color (eight presets, the theme's own two, or
   custom; Cash stays yellow) and a style (tint, solid, outline, glow, line, glass). How the highlight moves when
   switching (pixel wipe, slide, stretch, bounce, fade, none) and its effect at rest (pixel dust, shine, breathe,
   none). Also the sidebar's surface
 - **Cards** — the surface of every card: solid (default), clear, frosted, liquid, satin, smoked, amber, pearl,
-  obsidian, chrome or aluminium. All stay dark; the glass ones add a soft glow behind the page
+  obsidian, chrome or aluminium. In a light theme the glass ones turn light and the others stay dark; the glass ones add a soft glow behind the page
 - **Text** — font size from 85% to 130% (chart labels keep their size) and nine fonts, loaded from Google Fonts when
   needed (Pixelify Sans has no Thai letters, so Thai uses the system font)
 - **Charts** — one chart style for every chart in the app (allocation, portfolio value, drawdown, ticker prices,
@@ -293,7 +298,7 @@ portfolio-tracker/
 ├── vite.config.js
 ├── src/
 │   ├── main.jsx, App.jsx        # app state, data loading, page switching
-│   ├── styles.css               # Apple-style dark theme
+│   ├── styles.css               # color themes and all styles
 │   ├── hooks/anime.js           # anime.js + React glue (useAnime, useCountUp)
 │   ├── components/              # Sidebar, Settings, chart shapes, Dropzone, shared bits (icons, cards…)
 │   ├── pages/                   # Activity, Holdings, Performance, Simulate
@@ -382,9 +387,9 @@ understated on the Performance tab.
 
 ## Theme & motion
 
-A single dark theme modeled on Apple's dark appearance (system backgrounds, separators,
-systemBlue accent, green/red P&L). Color tokens live in `:root` in
-[src/styles.css](src/styles.css); chart/pie colors are in
+The default theme is modeled on Apple's dark appearance (system backgrounds, separators,
+systemBlue accent, green/red P&L). Each theme is a `[data-theme="…"]` block of color tokens at the top of
+[src/styles.css](src/styles.css) plus an entry in `THEMES` (with its text, profit / loss and tag colors) in [src/lib/themes.js](src/lib/themes.js); chart/pie colors are in
 [src/lib/portfolio.js](src/lib/portfolio.js). Animations use
 [anime.js v4](https://animejs.com) through `useAnime()` in
 [src/hooks/anime.js](src/hooks/anime.js), which wraps `createScope` so every animation

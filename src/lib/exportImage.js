@@ -5,9 +5,14 @@
 const STYLE_PROPS = [
   "fill", "fill-opacity", "stroke", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
   "stroke-linecap", "stroke-linejoin", "opacity", "font-family", "font-size", "font-weight", "letter-spacing",
-  "text-anchor", "dominant-baseline", "visibility",
+  "text-anchor", "dominant-baseline", "visibility", "stop-color", "stop-opacity",
 ];
-const BG = "#1C1C1E", TEXT = "#FFFFFF", MUTED = "rgba(235,235,245,0.6)";
+// A canvas can't read CSS variables, so "var(--x)" is looked up where the chart is (a dark card on a light
+// theme has its own colours); other colours pass through
+const cssColor = (el, c) => {
+  const name = /^var\((--[\w-]+)\)$/.exec(c)?.[1];
+  return name ? getComputedStyle(el).getPropertyValue(name).trim() : c;
+};
 const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Noto Sans Thai", sans-serif';
 
 function inlineStyles(src, dst) {
@@ -54,6 +59,7 @@ export const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").rep
  * width:    output width in CSS px (height follows the SVG's aspect ratio); rendered at 2×
  */
 export async function exportSvgPng({ svg, title, subtitle, legend = [], filename, width = 900, chartWidth }) {
+  const [BG, TEXT, MUTED] = ["var(--panel)", "var(--text)", "var(--muted)"].map(c => cssColor(svg, c));
   const vb = svg.viewBox?.baseVal;
   const ratio = vb && vb.width ? vb.height / vb.width : svg.clientHeight / svg.clientWidth;
   const cw = chartWidth || width - 48, ch = Math.round(cw * ratio);
@@ -81,7 +87,7 @@ export async function exportSvgPng({ svg, title, subtitle, legend = [], filename
   legend.forEach((l, i) => {
     const col = Math.floor(i / rows), row = i % rows;
     const x = pad + col * colW, y = ly + row * 24;
-    ctx.fillStyle = l.color; ctx.beginPath(); ctx.arc(x + 5, y + 8, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = cssColor(svg, l.color); ctx.beginPath(); ctx.arc(x + 5, y + 8, 4.5, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = TEXT; ctx.font = `400 13px ${FONT}`; ctx.textAlign = "left";
     ctx.fillText(l.label, x + 16, y + 1);
     if (l.value) { ctx.fillStyle = MUTED; ctx.textAlign = "right"; ctx.fillText(l.value, x + colW - 16, y + 1); ctx.textAlign = "left"; }
