@@ -331,7 +331,7 @@ export default function App() {
   return (
     <ChartStyleContext.Provider value={look.chart}>
     <div className={"app" + (hasData ? " has-data" : "")}>
-      <Sidebar onBackup={() => setBackupOpen(true)} onSettings={() => setSettingsTab("sidebar")} look={look} tab={tab} setTab={setTab} hasData={hasData} live={live} quotesAt={quotesAt}
+      <Sidebar onBackup={() => setBackupOpen(true)} onSettings={() => setSettingsTab("theme")} look={look} tab={tab} setTab={setTab} hasData={hasData} live={live} quotesAt={quotesAt}
         onRefresh={refresh} onReset={isAll || isCash ? null : openImport} cashMode={isCash}
         portfolios={portfolios} activeId={activeId} onSelect={setActiveId}
         onCreate={() => setPfDialog("create")}

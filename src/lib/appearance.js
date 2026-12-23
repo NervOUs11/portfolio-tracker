@@ -2,6 +2,43 @@
 import { loadPref, savePref } from "./portfolio.js";
 import { STREAK_THEMES } from "./streakSprites.js";
 import { CHART_STYLES } from "./chartStyle.js";
+import { THEMES, themeById } from "./themes.js";
+
+// ---------- Text colours: from the theme (lib/themes.js), or picked one by one in Settings ----------
+// css: the variable the stylesheet reads
+export const TEXT_COLORS = [
+  { id: "text", css: "text", group: "Text", name: "Main text", sample: "1,234.56" },
+  { id: "link", css: "link", group: "Text", name: "Links and icons", sample: "Link" },
+  { id: "gain", css: "green", group: "Profit and loss", name: "Profit", sample: "+12.34%" },
+  { id: "loss", css: "red", group: "Profit and loss", name: "Loss", sample: "-5.67%" },
+  { id: "buy", css: "buy", group: "Trades", name: "Buy", tag: true },
+  { id: "sell", css: "sell", group: "Trades", name: "Sell", tag: true },
+  { id: "split", css: "split", group: "Trades", name: "Split", tag: true },
+  { id: "stock", css: "type-stock", group: "Tags", name: "Stock", tag: true },
+  { id: "etf", css: "type-etf", group: "Tags", name: "ETF", tag: true },
+  { id: "fund", css: "type-fund", group: "Tags", name: "Thai fund", tag: true },
+  { id: "crypto", css: "type-crypto", group: "Tags", name: "Crypto", tag: true },
+  { id: "tag", css: "tag", group: "Tags", name: "Your own tags", sample: "growth", tag: true },
+];
+/** The colour in use: the user's own, or else the theme's. */
+export const textColor = (look, id) => look.colors[id] ?? themeById(look.theme).colors[id];
+
+function applyTextColors(look) {
+  const root = document.documentElement.style;
+  const own = (name, value) => (value ? root.setProperty(name, value) : root.removeProperty(name));
+  for (const { id, css } of TEXT_COLORS) {
+    root.setProperty("--" + css, textColor(look, id));
+    own("--u-" + css, look.colors[id]);
+  }
+  own("--u-label", look.colors.text && rgbOf(look.colors.text).join(",")); // secondary text: fainter steps of the main one
+}
+
+/** Changes to make when picking a theme: a highlight colour the user picked themselves is left alone. */
+export function themeChanges(look, id) {
+  const from = themeById(look.theme), to = themeById(id);
+  const colors = ["pfColor", "tabColor"].filter(k => look[k] === from[k]).map(k => [k, to[k]]);
+  return [["theme", id], ...colors];
+}
 
 // ---------- Font ----------
 const FALLBACK = `-apple-system, BlinkMacSystemFont, "Helvetica Neue", "Noto Sans Thai", system-ui, sans-serif`;
@@ -42,9 +79,11 @@ export const COLORS = [
   ["#40C8E0", "Teal"], ["#0A84FF", "Blue"], ["#BF5AF2", "Purple"], ["#FF375F", "Pink"],
 ];
 
+const rgbOf = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+
 /** Highlight skin for a colour: `rgb` tints the pill, `dust` is the colour and lighter steps of it. */
 export function skinOf(hex) {
-  const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const rgb = rgbOf(hex);
   const lighter = k => `rgb(${rgb.map(v => Math.round(v + (255 - v) * k)).join(",")})`;
   // Text on top of the solid colour: black or white, by the colour's luminance
   const [r, g, b] = rgb.map(v => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
@@ -102,6 +141,9 @@ const oneOf = (list, def = list[0].id) => v => (list.some(x => x.id === v) ? v :
 const color = def => v => (/^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : def);
 // choice → [localStorage key, stored value → valid value]
 const CHOICES = {
+  theme: ["theme", oneOf(THEMES)],
+  // only the text colours the user picked: { gain: "#…" }; the others follow the theme
+  colors: ["textColors", v => Object.fromEntries(TEXT_COLORS.map(({ id }) => [id, color(null)(v?.[id])]).filter(([, hex]) => hex))],
   pfColor: ["portfolioColor", color("#30D158")],
   pfLook: ["portfolioLook", oneOf(LOOKS)],
   tabColor: ["tabColor", color("#FF5A36")],
@@ -120,7 +162,11 @@ export const loadAppearance = () =>
 export const saveChoice = (k, value) => savePref(CHOICES[k][0], value);
 
 /** The choices that live on <html>; the rest are passed to the components that use them. */
-export function applyAppearance({ font, fontScale, material, chart }) {
+export function applyAppearance(look) {
+  const { theme, font, fontScale, material, chart } = look;
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.scheme = themeById(theme).scheme || "dark";
+  applyTextColors(look);
   applyFont(font);
   document.documentElement.style.setProperty("--fs", fontScale / 100);
   document.documentElement.dataset.card = material;

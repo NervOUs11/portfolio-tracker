@@ -312,11 +312,11 @@ function Underwater({ series, longest, active }) {
         ))}
         {geo.ticks.map((tk, i) => <text key={i} x={tk.x} y={UH - 5} textAnchor={tk.anchor} className="axis-text">{tk.label}</text>)}
         {["back", "front"].map(part => (
-          <SeriesShape key={part} part={part} styleId={lineStyle} pts={geo.pts} y0={geo.Y(0)} color="#FF453A" width={1.4} scale={0.8} />
+          <SeriesShape key={part} part={part} styleId={lineStyle} pts={geo.pts} y0={geo.Y(0)} color="var(--red)" width={1.4} scale={0.8} />
         ))}
         {hover != null && <>
           <line x1={geo.X(hover)} x2={geo.X(hover)} y1={t} y2={UH - b} stroke={C.cursor} />
-          <circle cx={geo.X(hover)} cy={geo.Y(series[hover].dd)} r="3.5" fill="#FF453A" stroke={C.dotStroke} strokeWidth="2" />
+          <circle cx={geo.X(hover)} cy={geo.Y(series[hover].dd)} r="3.5" fill="var(--red)" stroke={C.dotStroke} strokeWidth="2" />
         </>}
       </svg>
     </div>

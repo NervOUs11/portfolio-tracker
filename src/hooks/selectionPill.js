@@ -28,20 +28,20 @@ function makeBlocks({ w, h }, dust) {
 }
 
 /** Fill and left bar (px) close to the same [data-look] of .sel-pill in styles.css; edges and glow appear with the pill. */
-function paint(ctx, rect, { rgb, look }) {
+function paint(ctx, rect, { rgb, look }, ink) {
   if (look === "solid") return { fill: `rgb(${rgb})`, bar: 0 };
   if (look === "outline") return { fill: `rgba(${rgb},.08)`, bar: 0 };
   if (look === "glow") return { fill: `rgba(${rgb},.22)`, bar: 0 };
   if (look === "line") return { fill: "transparent", bar: 3 };
-  if (look === "glass") return { fill: "rgba(255,255,255,.13)", bar: 0 };
+  if (look === "glass") return { fill: `rgba(${ink},.13)`, bar: 0 };
   const fill = ctx.createLinearGradient(rect.x, 0, rect.x + rect.w, 0);
   fill.addColorStop(0, `rgba(${rgb},.14)`);
-  fill.addColorStop(0.7, "rgba(255,255,255,.06)");
+  fill.addColorStop(0.7, `rgba(${ink},.06)`);
   return { fill, bar: 2 };
 }
 
-function drawSide(ctx, { rect, skin, blocks }, p, appearing) {
-  const { fill, bar } = paint(ctx, rect, skin);
+function drawSide(ctx, { rect, skin, blocks }, p, appearing, ink) {
+  const { fill, bar } = paint(ctx, rect, skin, ink);
   const front = p * (1 + SPARKLE);
   ctx.save();
   ctx.beginPath();
@@ -74,12 +74,13 @@ function wipe(pill, from, to, onDone) {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, -top * dpr);
 
+  const ink = getComputedStyle(pill).getPropertyValue("--ink"); // white, or dark on a light theme
   const out = { ...from, blocks: makeBlocks(from.rect, from.skin.dust) };
   const inn = { ...to, blocks: makeBlocks(to.rect, to.skin.dust) };
   const draw = (t) => {
     ctx.clearRect(0, top, w, h);
-    drawSide(ctx, out, clamp01(t / 0.6), false);
-    drawSide(ctx, inn, clamp01((t - 0.3) / 0.7), true);
+    drawSide(ctx, out, clamp01(t / 0.6), false, ink);
+    drawSide(ctx, inn, clamp01((t - 0.3) / 0.7), true, ink);
   };
   const finish = () => { canvas.remove(); pill.style.visibility = ""; onDone(); };
 

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { STREAK_THEMES } from "../lib/streakSprites.js";
-import { FONTS, FONT_SCALE, COLORS, LOOKS, MATERIALS, MOVES, IDLE_FX, fontStack, requestFont, skinOf } from "../lib/appearance.js";
+import { THEMES, themeById } from "../lib/themes.js";
+import { themeChanges, TEXT_COLORS, textColor, FONTS, FONT_SCALE, COLORS, LOOKS, MATERIALS, MOVES, IDLE_FX, fontStack, requestFont, skinOf } from "../lib/appearance.js";
 import { Drawer, InfoTip } from "./common.jsx";
 import { REDUCED_MOTION } from "../hooks/anime.js";
 import { useSelectionPill } from "../hooks/selectionPill.js";
@@ -10,7 +11,7 @@ import { CHART_STYLES } from "../lib/chartStyle.js";
 import PieSlices from "./PieRing.jsx";
 import SeriesShape, { BarShape } from "./SeriesShape.jsx";
 
-const TABS = [["sidebar", "Sidebar"], ["cards", "Cards"], ["text", "Text"], ["charts", "Charts"], ["streak", "Streak"]];
+const TABS = [["theme", "Theme"], ["colors", "Colors"], ["sidebar", "Sidebar"], ["cards", "Cards"], ["text", "Text"], ["charts", "Charts"], ["streak", "Streak"]];
 
 /** Every change applies and is saved at once; the app stays visible next to the drawer as the preview. */
 export default function SettingsDrawer({ onClose, tab, setTab, look, onChange }) {
@@ -25,10 +26,12 @@ export default function SettingsDrawer({ onClose, tab, setTab, look, onChange })
         ))}
       </div>
 
+      {tab === "theme" && <ThemePicker value={look.theme} onChange={id => themeChanges(look, id).forEach(([k, v]) => onChange(k, v))} />}
+      {tab === "colors" && <TextColors look={look} onChange={set("colors")} />}
       {tab === "sidebar" && <>
-        <ColorPicker title="Selected portfolio color" name="pf-color" value={look.pfColor} onChange={set("pfColor")} />
+        <ColorPicker title="Selected portfolio color" name="pf-color" theme={look.theme} value={look.pfColor} onChange={set("pfColor")} />
         <LookPicker title="Selected portfolio style" name="pf-look" color={look.pfColor} value={look.pfLook} onChange={set("pfLook")} />
-        <ColorPicker title="Selected menu color" name="tab-color" value={look.tabColor} onChange={set("tabColor")} />
+        <ColorPicker title="Selected menu color" name="tab-color" theme={look.theme} value={look.tabColor} onChange={set("tabColor")} />
         <LookPicker title="Selected menu style" name="tab-look" color={look.tabColor} value={look.tabLook} onChange={set("tabLook")} />
         <MovePicker look={look} onChange={set("move")} />
         <IdlePicker look={look} onChange={set("idleFx")} />
@@ -48,6 +51,67 @@ export default function SettingsDrawer({ onClose, tab, setTab, look, onChange })
   );
 }
 
+const SWATCHES = ["--bg", "--panel", "--accent", "--accent-2", "--text"];
+
+function ThemePicker({ value, onChange }) {
+  return (
+    <fieldset className="set-sec">
+      <legend>Theme</legend>
+      {[["Dark", t => t.scheme !== "light"], ["Light", t => t.scheme === "light"]].map(([kind, has]) => <Fragment key={kind}>
+        <div className="set-theme-kind">{kind}</div>
+        <div className="set-themes">
+          {THEMES.filter(has).map(t => (
+            <label key={t.id} className={"set-theme" + (value === t.id ? " on" : "")} data-theme={t.id} data-scheme={t.scheme}
+              style={{ "--text": t.colors.text, "--link": t.colors.link }}>
+              <input type="radio" name="theme" checked={value === t.id} onChange={() => onChange(t.id)} />
+              <span className="theme-face">
+                <span><b>{t.name}</b><br /><small>{t.note}</small></span>
+                <span className="theme-pl"><span style={{ color: t.colors.gain }}>+12.34%</span><span style={{ color: t.colors.loss }}>-5.67%</span></span>
+                <span className="theme-dots">{SWATCHES.map(v => <i key={v} style={{ background: `var(${v})` }} />)}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </Fragment>)}
+      <p className="set-note">Also changes the sidebar highlight and text colors, except the ones you picked yourself.</p>
+    </fieldset>
+  );
+}
+
+/** One picker per text colour. `look.colors` holds only the picked ones, so the rest keep following the theme. */
+function TextColors({ look, onChange }) {
+  const own = look.colors;
+  const reset = id => onChange(Object.fromEntries(Object.entries(own).filter(([k]) => k !== id)));
+  const groups = [...new Set(TEXT_COLORS.map(c => c.group))];
+  return <>
+    <p className="set-note">Colors follow the theme until you pick your own; yours stay when the theme changes.</p>
+    {groups.map(g => (
+      <fieldset key={g} className="set-sec">
+        <legend>{g}</legend>
+        <div className="set-tints">
+          {TEXT_COLORS.filter(c => c.group === g).map(c => {
+            const hex = textColor(look, c.id);
+            return (
+              <div key={c.id} className="set-tint">
+                <label>
+                  <input type="color" value={hex.toLowerCase()} onChange={e => onChange({ ...own, [c.id]: e.target.value.toUpperCase() })} />
+                  <span>{c.name}</span>
+                  <span className={"tint-sample" + (c.tag ? " asset-badge" : "")} aria-hidden="true"
+                    style={{ color: hex, background: c.tag ? hex + "29" : undefined }}>{c.sample || c.name}</span>
+                </label>
+                {own[c.id] && <button type="button" onClick={() => reset(c.id)} aria-label={`Reset ${c.name} to the theme's color`}>Reset</button>}
+              </div>
+            );
+          })}
+        </div>
+      </fieldset>
+    ))}
+    <div className="set-sec">
+      <button type="button" className="guide-btn" disabled={!Object.keys(own).length} onClick={() => onChange({})}>Reset all to the theme</button>
+    </div>
+  </>;
+}
+
 const PIE_SAMPLE = [[38, "#0A84FF"], [26, "#30D158"], [18, "#FF9F0A"], [11, "#BF5AF2"], [7, "#FF375F"]]
   .reduce((out, [pct, color]) => [...out, { name: color, pct, color, offset: out.length ? out.at(-1).offset - out.at(-1).pct : 25 }], []);
 const LINE_SAMPLE = Array.from({ length: 48 }, (_, i) => [5 + i * 140 / 47, 60 - i * 0.85 - 9 * Math.sin(i / 4.2) - 4 * Math.sin(i / 1.7)]);
@@ -60,7 +124,7 @@ function ChartSample({ styleId }) {
         {[26, 48, 38, 64].map((h, i) => <BarShape key={i} styleId={styleId} cx={10 + i * 17} y0={76} h={h} w={12} slot={17} color="#30D158" />)}
       </svg>
       <svg viewBox="0 0 150 80">
-        {["back", "front"].map(part => <SeriesShape key={part} part={part} styleId={styleId} pts={LINE_SAMPLE} y0={76} color="#0A84FF" width={2.2} scale={0.8} />)}
+        {["back", "front"].map(part => <SeriesShape key={part} part={part} styleId={styleId} pts={LINE_SAMPLE} y0={76} color="var(--chart-main)" width={2.2} scale={0.8} />)}
       </svg>
     </span>
   );
@@ -198,13 +262,16 @@ function LookPicker({ title, name, color, value, onChange }) {
   );
 }
 
-function ColorPicker({ title, name, value, onChange }) {
-  const custom = !COLORS.some(([hex]) => hex === value);
+function ColorPicker({ title, name, theme, value, onChange }) {
+  const t = themeById(theme);
+  const own = [[t.pfColor, t.name + " 1"], [t.tabColor, t.name + " 2"]].filter(([hex]) => !COLORS.some(([c]) => c === hex));
+  const colors = [...COLORS, ...own]; // the presets and the theme's own pair
+  const custom = !colors.some(([hex]) => hex === value);
   return (
     <fieldset className="set-sec">
       <legend>{title}</legend>
       <div className="set-colors">
-        {COLORS.map(([hex, label]) => (
+        {colors.map(([hex, label]) => (
           <label key={hex} className={"set-color" + (value === hex ? " on" : "")} style={{ "--c": hex }} title={label}>
             <input type="radio" name={name} checked={value === hex} onChange={() => onChange(hex)} aria-label={label} />
           </label>

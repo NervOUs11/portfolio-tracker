@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
-import { fmtSh, unitDecimals, fmtDate, fmtMoney, totalPaid, investedOf, netProceeds, loadPref, savePref, loadColOrder } from "../lib/portfolio.js";
+import { fmtSh, unitDecimals, fmtDate, fmtMoney, totalPaid, investedOf, netProceeds, loadPref, savePref, loadColOrder, tint } from "../lib/portfolio.js";
 import { ASSET_TYPES, CURRENCIES, assetLabel, assetColor, txCcy, txSymbol, ccySym, normCryptoTx } from "../lib/assets.js";
 import { parseDate, nextTxId } from "../lib/parse.js";
 import { useAnime } from "../hooks/anime.js";
@@ -30,21 +30,20 @@ export default function ActivityPage({ active, txs, onChange, cv, holdings, port
 }
 
 // ---------- GitHub contributions-style heatmap ----------
-// A cell per day. Buys green, sells red; a day with both is a bar split by each side's share of the
+// A cell per day, in the buy and sell colours; a day with both is a bar split by each side's share of the
 // money moved. Intensity = money moved that day (buys + sells). A split adds a purple corner dot.
 // One year at a time.
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const HM_ALPHA = [0, .25, .45, .7, 1];
-const HM_BUY = "48,209,88", HM_SELL = "255,69,58";
 // Cell fill: one colour for a one-sided day, a green|red bar split by share of money for a mixed day
 function cellBg(v, lvl) {
   const a = HM_ALPHA[lvl];
   if (!a) return undefined; // split-only day: plain cell + dot
-  const g = `rgba(${HM_BUY},${a})`, r = `rgba(${HM_SELL},${a})`;
+  const g = tint("--buy", a), r = tint("--sell", a);
   if (v.buy > 0 && v.sell > 0) {
     // Two colours in a 12px cell need some strength to read, so a mixed day is never fainter than .55
-    const m = Math.max(a, .55), g2 = `rgba(${HM_BUY},${m})`, r2 = `rgba(${HM_SELL},${m})`;
+    const m = Math.max(a, .55), g2 = tint("--buy", m), r2 = tint("--sell", m);
     const p = Math.round(v.buy / (v.buy + v.sell) * 100);
     return `linear-gradient(90deg, ${g2} ${p}%, ${r2} ${p}%)`;
   }
@@ -185,7 +184,7 @@ const PRICE_SOURCE = {
 
 export function AssetBadge({ type }) {
   const c = assetColor(type);
-  return <span className="asset-badge" style={{ color: c, background: c + "29" }}>{assetLabel(type)}</span>;
+  return <span className="asset-badge" style={{ color: c, background: `color-mix(in srgb, ${c} 16%, transparent)` }}>{assetLabel(type)}</span>;
 }
 
 function Transactions({ txs, onChange, active, cv, inferred, portfolios }) {
