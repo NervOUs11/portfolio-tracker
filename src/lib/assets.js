@@ -37,6 +37,20 @@ export function quoteSymbol(ticker, type) {
   return t;
 }
 
+/** What the Watchlist shows: held first (portfolio order), then watched-only tickers in the order they were added. */
+export function watchRows(holdings, watch) {
+  const out = holdings.map(p => ({
+    ticker: p.ticker, type: p.assetType || "stock", symbol: p.symbol, held: true,
+    watched: watch.some(w => w.ticker === p.ticker),
+  }));
+  const heldSyms = new Set(out.map(r => r.symbol));
+  for (const w of watch) {
+    const symbol = quoteSymbol(w.ticker, w.type);
+    if (!heldSyms.has(symbol)) out.push({ ticker: w.ticker, type: w.type, symbol, held: false, watched: true });
+  }
+  return out;
+}
+
 // ---------- Exchange pair tickers → coin + the currency paid ----------
 // THB_BTC / BTC_THB (Bitkub) → BTC paid in THB; BTC_USDT / BTC/USDT → BTC paid in USD.
 // BTCUSDT (no separator) is only read as a pair when the row is already crypto. "-" is left alone:

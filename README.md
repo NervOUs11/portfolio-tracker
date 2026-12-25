@@ -55,8 +55,41 @@ Performance tab are written in Thai.
   Simulate), rounded cards, segmented controls, Apple system colors
 - **Motion (anime.js)** — page transitions, count-up summary numbers, donut slices that
   sweep in, chart lines that draw left → right, cascading table rows, a rippling
-  heatmap, and a selection highlight in the sidebar (its animation is set in Settings). Respects the OS
+  heatmap, a split-flap board between the Portfolio and Insight modes (click to skip), and a selection highlight in
+  the sidebar (its animation is set in Settings; with None the mode scene is off too). Respects the OS
   "Reduce motion" setting.
+
+### Insight mode
+The **Portfolio / Insight** toggle at the top of the sidebar switches between your portfolios and a page about one stock or
+ETF. The sidebar lists the stocks and ETFs on the Watchlist page of the open portfolio (held ones included) and the last
+ones opened, and any other can be searched for. The ticker detail drawer also links here.
+It has a page for each subject, chosen in the sidebar:
+- **Overview** — live price and chart (every 2 minutes on 1D, 15 minutes on 5D, 30 minutes on 1M, hourly on 3M, in the
+  exchange's time; daily closes from 6M to 5Y), **At a glance** (short factual lines in Thai, not a recommendation) and the profile
+- **Key figures** — valuation, profitability, financial health, 52-week range and dividend; for an ETF its costs and returns
+- **Financials** — revenue, net income, free cash flow and more, by fiscal year or quarter
+- **Analysts & earnings** — price targets, ratings, and earnings per share against estimates
+- **Holdings** — an ETF's top holdings and sectors, in place of the company pages
+- **News** — the latest headlines
+- **Valuation** — a share price from one of two DCFs, chosen at the top of the page:
+  - **EPS and P/E**: every year's EPS plus a terminal value (the last EPS × the P/E expected then), discounted at the return you
+    want. EPS and P/E (today's, at most 20) start from Yahoo's figures. All earnings count as the shareholder's, so companies that
+    must reinvest a lot come out too high
+  - **Free cash flow and WACC**: the textbook one, for the whole company. Free cash flow before interest, plus a terminal value
+    that grows at a steady rate forever (2.5%), discounted at the WACC; then plus cash, less debt and minority interest, over the
+    number of shares. The WACC is worked out from beta (kept within 0.5–2), the 10-year US yield, a market premium of 5% (an
+    assumption), interest paid and the tax rate, or typed in. Statements in another currency are converted at today's rate. It
+    doesn't suit banks and insurers, and a year of heavy investment gives a low price; the page says so
+  - Shared by both: growth holds for 5 years (from the revenue of the last years), then fades to 2.5%; a timeframe of 3, 5 or 10
+    years and a margin of safety (25%). Figures of the company are kept per stock, the rest is the same for all stocks
+  - The fields sit under the part of the sum they drive, and one price scale shows the parts, the margin and the price now. Below
+    it: every year and what it is worth today, how the terminal value is worked out, the sum, prices under other assumptions and
+    where each number comes from. Not available for funds. It is a calculation from assumptions, not a recommendation
+- Yahoo's answers are saved, also across restarts: statements for 24 hours, ratios and analysts for 6, news for 1. ↻ next to
+  "Company data from …" fetches them again; when Yahoo doesn't answer, the saved figures stay
+- Everything comes from Yahoo Finance in the stock's own currency, and "–" means Yahoo has no figure. News is rare for Thai
+  stocks. Ratios that would mix two currencies (e.g. TSM) are left out, as are the company figures of an ETF's
+  depositary receipt, which are the issuer's
 
 ### Activity tab
 - **Investment heatmap** — GitHub contributions-style pixel grid, one pixel per day: **buys green,
@@ -152,7 +185,7 @@ Opens a drawer next to the app; every change applies and is saved at once.
 - **Text** — font size from 85% to 130% (chart labels keep their size) and nine fonts, loaded from Google Fonts when
   needed (Pixelify Sans has no Thai letters, so Thai uses the system font)
 - **Charts** — one chart style for every chart in the app (allocation, portfolio value, drawdown, ticker prices,
-  dividends, goals, heatmaps and progress bars): classic, thin, bold, rounded or pixel. On long ranges pixel draws
+  dividends, goals, heatmaps, progress bars and the Insight and Valuation pages): classic, thin, bold, rounded or pixel. On long ranges pixel draws
   one closing value per few days, and benchmarks as smaller pixels on top; tooltips still read every day
 - **Streak** — five pixel-art themes (Fire/Water, Sky/Deep sea, Growth/Decay, Riches/Broke, Bull/Bear), chosen
   separately for up and down days. Each has 7 levels: one more day in a row moves to the next level, 7 days
@@ -174,6 +207,7 @@ Opens a drawer next to the app; every change applies and is saved at once.
 - Notes → `data/note.json` · Tags → `data/tag.json` · Watchlist → `data/watchlist.json` (shared by all portfolios, keyed by ticker)
 - Allocation targets → `data/targets.json` (`{ <portfolio id>: { ticker, type, tag } }`)
 - Historical price series (incl. `THB=X` and fund NAVs) → cached in `data/history_cache/` for 12 hours
+- Company data of the Insight mode → cached in `data/insight_cache/`
 - Thai fund code → id index → `data/fund-list.json` (refreshed daily)
 - UI preferences (everything in Settings, column order & sort, pie/tag filters, chart range, sim mode,
   active tab, active portfolio) are remembered in the browser via localStorage
@@ -304,6 +338,7 @@ portfolio-tracker/
 │   ├── pages/                   # Activity, Holdings, Performance, Simulate
 │   └── lib/                     # CSV parsing, assets & FX, portfolio, performance, simulator, API, appearance settings
 ├── test/               # tests of the calculations (npm test)
+├── insight.js          # Yahoo company data for the Insight mode
 ├── server.js           # Express server: API + Vite (dev) or dist/ (prod)
 ├── data/               # portfolios, notes, tags, price cache — gitignored
 │   ├── portfolios.json
@@ -326,8 +361,10 @@ The Express server ([server.js](server.js)) exposes:
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/quotes?symbols=VOO,BTC-USD,FUND:K-USA-A(A)` | Live quotes: Yahoo Finance (library first, public chart endpoint as fallback when rate-limited) and Finnomena for `FUND:` symbols. Also serves the `THB=X` exchange rate. Each quote carries its `currency` and `quoteType`. |
+| `GET /api/quotes?symbols=VOO,BTC-USD,FUND:K-USA-A(A)` | Live quotes: Yahoo Finance (library first, public chart endpoint as fallback when rate-limited) and Finnomena for `FUND:` symbols. Also serves the `THB=X` exchange rate. Each quote carries its `currency` and `quoteType`, and is reused for a minute unless `after` (ms) is later than it. |
 | `GET /api/history?symbol=VOO&from=2023-07-24` | Daily dividend/split-adjusted closes (Thai funds: NAV), `raw` closes not adjusted for dividends, dividend events + `currency` since `from`, cached in `data/history_cache/` for 12 hours. |
+| `GET /api/insight?symbol=AAPL` | Company data of a stock or ETF ([insight.js](insight.js)): profile, ratios, statements, analysts, earnings, ETF holdings and news. Saved in `data/insight_cache/`; `fresh=1` asks Yahoo again, `partial: true` means a source failed and nothing was saved for it. |
+| `GET /api/intraday?symbol=AAPL&range=1d` | Prices within the day for `1d`, `5d`, `1m` or `3m`, reused for 1 to 30 minutes. |
 | `GET` / `POST /api/portfolios` | List / create portfolios (`{ name, baseCurrency }`). |
 | `PATCH` / `DELETE /api/portfolios/:id` | Rename or change display currency / delete a portfolio and its files (the last one can't be deleted). |
 | `GET` / `POST /api/portfolios/:id/transactions` | Load / save a portfolio's transactions. Snapshot fields (`curValue`, `pl`) are stripped on save. |

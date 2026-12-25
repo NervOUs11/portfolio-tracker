@@ -6,6 +6,7 @@ import { makeConverter, CURRENCIES, ccySym } from "./lib/assets.js";
 import { computePerformance } from "./lib/performance.js";
 import { parseCSV, detectColumns, buildTransactions } from "./lib/parse.js";
 import { useAnime, fadeUp, REDUCED_MOTION } from "./hooks/anime.js";
+import { playModeSwitch } from "./hooks/modeSwitch.js";
 import { Card, Icon, ConfirmDialog, PromptDialog } from "./components/common.jsx";
 import Sidebar, { TABS, ALL_ID } from "./components/Sidebar.jsx";
 import Dropzone from "./components/Dropzone.jsx";
@@ -25,6 +26,8 @@ import SettingsDrawer from "./components/SettingsDrawer.jsx";
 import { loadAppearance, saveChoice, applyAppearance } from "./lib/appearance.js";
 import { ChartStyleContext } from "./lib/chartStyle.js";
 import GoalsPage from "./pages/GoalsPage.jsx";
+import { INSIGHT_VIEWS } from "./lib/insight.js";
+import InsightPage from "./pages/InsightPage.jsx";
 import CashPage from "./pages/CashPage.jsx";
 import { CASH_ID, EXTRA_RATE_SYMBOLS, thbRates, cashValue, scaleBalances } from "./lib/wallet.js";
 
@@ -78,6 +81,31 @@ export default function App() {
   const setTab = useCallback(t => { setTabState(t); savePref("activeTab", t); }, []);
 
   const [look, setLook] = useState(loadAppearance); // colours, fonts, materials, chart styles… (Settings)
+
+  // Mode (toggle at the top of the sidebar): the portfolio pages, or Insight, which looks into one stock
+  const [mode, setModeState] = useState(() => (loadPref("appMode", "portfolio") === "insight" ? "insight" : "portfolio"));
+  /** Changes the mode behind the scene in hooks/modeSwitch.js; `also` runs at the same moment. */
+  const setMode = (m, also) => {
+    const swap = () => { also?.(); setModeState(m); savePref("appMode", m); mainRef.current?.scrollTo({ top: 0 }); };
+    if (m === mode) { swap(); return; }
+    playModeSwitch(m, { swap, off: look.move === "none" });
+  };
+  const [insight, setInsight] = useState(() => { // the open stock's symbol, whether it is a fund (once loaded), and the last ones opened
+    const recent = loadPref("insightRecent", []);
+    return { symbol: String(loadPref("insightSymbol", "") || ""), recent: Array.isArray(recent) ? recent : [] };
+  });
+  const [insightView, setInsightViewState] = useState(() => { const v = loadPref("insightView", "insight"); return INSIGHT_VIEWS.some(([id]) => id === v) ? v : "insight"; });
+  const setInsightView = useCallback(v => { setInsightViewState(v); savePref("insightView", v); mainRef.current?.scrollTo({ top: 0 }); }, []);
+  const openInsight = (symbol, view) => setMode("insight", () => {
+    if (view) setInsightView(view);
+    setInsight(i => ({ ...i, symbol }));
+    setDetail(null);
+  });
+  const insightLoaded = useCallback((symbol, fund) => { // once it has loaded, so a mistyped ticker isn't kept
+    setInsight(i => ({ ...i, fund, recent: i.recent.includes(symbol) ? i.recent : [symbol, ...i.recent].slice(0, 12) }));
+  }, []);
+  useEffect(() => { savePref("insightSymbol", insight.symbol); savePref("insightRecent", insight.recent); }, [insight]);
+
   const changeLook = useCallback((k, value) => { setLook(l => ({ ...l, [k]: value })); saveChoice(k, value); }, []);
   useLayoutEffect(() => applyAppearance(look), [look]);
   const [settingsTab, setSettingsTab] = useState(null); // open Settings on this tab; null = closed
@@ -201,6 +229,7 @@ export default function App() {
       });
   }, [tab, txs, refreshKey, base]);
 
+
   // ---------- Actions ----------
   const updateTxs = useCallback(next => {
     const sorted = next.slice().sort((a, b) => a.date - b.date);
@@ -259,7 +288,7 @@ export default function App() {
 
   const openImport = () => { setImportOpen(true); setPendingImport(null); };
   const cancelImport = () => { setImportOpen(false); setPendingImport(null); };
-  const refresh = () => { setRefreshKey(k => k + 1); fetchFx(); };
+  const refresh = () => { api.expireQuotes(); setRefreshKey(k => k + 1); fetchFx(); };
 
   const updateTags = useCallback(next => { setTags(next); api.saveTags(next); }, []);
   const saveGoals = useCallback(next => {
@@ -333,6 +362,8 @@ export default function App() {
     <div className={"app" + (hasData ? " has-data" : "")}>
       <Sidebar onBackup={() => setBackupOpen(true)} onSettings={() => setSettingsTab("theme")} look={look} tab={tab} setTab={setTab} hasData={hasData} live={live} quotesAt={quotesAt}
         onRefresh={refresh} onReset={isAll || isCash ? null : openImport} cashMode={isCash}
+        mode={mode} onMode={m => { if (m !== mode) setMode(m); }}
+        insight={{ ...insight, view: insightView, onView: setInsightView, onSymbol: openInsight, holdings }}
         portfolios={portfolios} activeId={activeId} onSelect={setActiveId}
         onCreate={() => setPfDialog("create")}
         onRename={() => portfolio && setPfDialog("rename")}
@@ -353,7 +384,13 @@ export default function App() {
         </ConfirmDialog>
       )}
       <main className="main" ref={mainRef}>
-        <div className="container">
+        {mode === "insight" && (
+          <div className="container">
+            <InsightPage view={insightView} symbol={insight.symbol} onSymbol={openInsight} onLoaded={insightLoaded} refreshKey={refreshKey} />
+          </div>
+        )}
+        {/* hidden, not unmounted: the pages keep their filters and forms */}
+        <div className="container" hidden={mode === "insight"}>
           {showImport && pendingImport && (
             <ImportReview fileName={pendingImport.fileName} rows={pendingImport.rows} splits={pendingImport.splits}
               txs={pendingImport.txs} existing={txs}
@@ -378,7 +415,7 @@ export default function App() {
                   <span>1 USD = <b>{usdthb ? usdthb.toFixed(2) : "–"}</b> THB</span>
                   {fx.at && <span className="fx-at">· {fx.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
                   {fx.failed && <span className="fx-at">· couldn't fetch{usdthb ? ", showing last rate" : ""}</span>}
-                  <button type="button" className={"fx-refresh" + (fx.loading ? " spinning" : "")} onClick={isCash ? refresh : fetchFx}
+                  <button type="button" className={"fx-refresh" + (fx.loading ? " spinning" : "")} onClick={isCash ? refresh : () => { api.expireQuotes(); fetchFx(); }}
                     disabled={fx.loading} title={isCash ? "Fetch the latest exchange rates" : "Fetch the latest USD/THB rate"}><Icon.refresh /></button>
                 </div>
                 <div className="ccy-switch" title="Currency every total on this portfolio is shown in">
@@ -469,7 +506,7 @@ export default function App() {
       )}
       {detail && (
         <TickerDrawer key={detail.type + detail.ticker} ticker={detail.ticker} type={detail.type} onClose={() => setDetail(null)}
-          txs={txs} holdings={holdings} realized={realized} notes={notes} tags={tags} base={base} />
+          txs={txs} holdings={holdings} realized={realized} notes={notes} tags={tags} base={base} onInsight={s => openInsight(s, "insight")} />
       )}
     </div>
     </ChartStyleContext.Provider>

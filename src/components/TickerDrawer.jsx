@@ -45,7 +45,7 @@ function badgesOf(marks) {
  * with every buy / sell / split marked on it, the trades, and its note and tags.
  * Works for a ticker that isn't held (watchlist): position figures are then hidden.
  */
-export default function TickerDrawer({ ticker, type, onClose, txs, holdings, realized, notes, tags, base }) {
+export default function TickerDrawer({ ticker, type, onClose, txs, holdings, realized, notes, tags, base, onInsight }) {
   const symbol = quoteSymbol(ticker, type);
   const money = v => fmtMoney(v, base);
   const mine = useMemo(() => txs.filter(t => txSymbol(t) === symbol), [txs, symbol]);
@@ -89,6 +89,8 @@ export default function TickerDrawer({ ticker, type, onClose, txs, holdings, rea
         <span className="td-price">{quote?.price != null ? qMoney(quote.price) : "–"}</span>
         <span className={"td-chg " + plClass(quote?.changePercent)}>{fmtPct(quote?.changePercent ?? null)} today</span>
       </div>
+      {onInsight && (type === "stock" || type === "etf") &&
+        <button type="button" className="link-btn td-insight" onClick={() => onInsight(symbol)}>Company data in Insight</button>}
 
       <PriceChart hist={hist} trades={mine} range={range} qMoney={qMoney} />
       <div className="chart-range seg-sm td-range" role="group" aria-label="Chart range">
@@ -225,11 +227,11 @@ function PriceChart({ hist, trades, range, qMoney }) {
             stroke="#fff" strokeWidth="1.3" />
         ))}
       </svg>
-      <div className="td-legend">
+      {trades.length > 0 && <div className="td-legend">
         <span><b style={{ background: MARK.Buy }}>B</b>Buy</span>
         <span><b style={{ background: MARK.Sell, color: "#fff" }}>S</b>Sell</span>
         <span><i style={{ background: MARK.Split }} />Split</span>
-      </div>
+      </div>}
     </div>
   );
 }

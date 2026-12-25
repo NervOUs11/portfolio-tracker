@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YahooFinance from "yahoo-finance2";
+import { createInsight, getIntraday, getRates, isIntraday } from "./insight.js";
 
 const yahooFinance = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 
@@ -225,10 +226,10 @@ async function cryptoHistory(symbol, fromSec) {
 }
 
 // ---- Symbol search for the transaction form's ticker dropdown ----
-// GET /api/search?q=app&type=stock|etf|crypto|fund → { results: [{ symbol, name, exchange }] }
+// GET /api/search?q=app&type=stock|etf|listed|crypto|fund → { results: [{ symbol, name, exchange }] }
 // Thai funds: matched locally against Finnomena's fund list (code first, then Thai name).
 // Everything else: Yahoo's search, filtered to the asset type.
-const YAHOO_TYPES = { stock: ["EQUITY"], etf: ["ETF"], crypto: ["CRYPTOCURRENCY"] };
+const YAHOO_TYPES = { stock: ["EQUITY"], etf: ["ETF"], listed: ["EQUITY", "ETF"], crypto: ["CRYPTOCURRENCY"] };
 
 app.get("/api/search", async (req, res) => {
   const q = String(req.query.q || "").trim().slice(0, 40);
@@ -287,24 +288,36 @@ app.get("/api/search", async (req, res) => {
 });
 
 // GET /api/quotes?symbols=VOO,BTC-USD,FUND:K-USA-A(A)
+// Each quote is reused for a minute. `after` (ms): only quotes fetched since then ("Refresh prices").
+const QUOTE_AGE = 60e3;
+const quoteCache = new Map(); // symbol → { quote, at }
 app.get("/api/quotes", async (req, res) => {
   const symbols = (req.query.symbols || "")
     .split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
   if (!symbols.length) return res.status(400).json({ error: "symbols query param required" });
-  const funds = symbols.filter(s => s.startsWith(FUND_PREFIX));
-  const crypto = symbols.filter(s => CRYPTO_RE.test(s));
-  let quotes = crypto.length ? await cryptoQuotes(crypto) : {};
+  const now = Date.now(), oldest = Math.max(now - QUOTE_AGE, Math.min(+req.query.after || 0, now));
+  const cached = symbols.filter(s => quoteCache.get(s)?.at >= oldest);
+  const wanted = symbols.filter(s => !cached.includes(s));
+  const funds = wanted.filter(s => s.startsWith(FUND_PREFIX));
+  const crypto = wanted.filter(s => CRYPTO_RE.test(s));
+  const quotes = crypto.length ? await cryptoQuotes(crypto) : {};
   // Coins neither exchange lists still get a chance on Yahoo
-  const yahoo = symbols.filter(s => !s.startsWith(FUND_PREFIX) && !quotes[s]);
+  const yahoo = wanted.filter(s => !s.startsWith(FUND_PREFIX) && !quotes[s]);
   if (yahoo.length) {
     try { Object.assign(quotes, await quotesViaLibrary(yahoo)); } catch { /* fall through to chart */ }
     const missing = yahoo.filter(s => !quotes[s]);
     if (missing.length) Object.assign(quotes, await quotesViaChart(missing));
   }
   if (funds.length) Object.assign(quotes, await fundQuotes(funds));
+  for (const [s, quote] of Object.entries(quotes)) quoteCache.set(s, { quote, at: now });
+  let at = now;
+  for (const s of cached) {
+    quotes[s] = quoteCache.get(s).quote;
+    at = Math.min(at, quoteCache.get(s).at);
+  }
   if (!Object.keys(quotes).length)
     return res.status(502).json({ error: "Price request failed for all symbols" });
-  res.json({ quotes, fetchedAt: new Date().toISOString() });
+  res.json({ quotes, fetchedAt: new Date(at).toISOString() });
 });
 
 // ---- Historical daily closes (for the Performance tab and FX conversion) ----
@@ -375,6 +388,37 @@ app.get("/api/history", async (req, res) => {
   } catch (e) {
     res.status(502).json({ error: `history fetch failed for ${symbol}: ` + e.message });
   }
+});
+
+// ---- Company data for the Insight mode (stocks and ETFs) ----
+// GET /api/insight?symbol=AAPL → profile, ratios, statements, analysts, earnings, ETF holdings, news (see insight.js).
+// Yahoo's answers are saved in data/insight_cache/ (only a cache: safe to delete); fresh=1 asks again.
+const INSIGHT_DIR = path.join(DATA_DIR, "insight_cache");
+const SYMBOL_RE = /^[A-Z0-9.\-=^]{1,20}$/;
+const insightFile = symbol => path.join(INSIGHT_DIR, symbol.replace(/[^A-Z0-9.\-=]/g, "_") + ".json");
+const getInsight = createInsight({
+  read: symbol => readJSON(insightFile(symbol), null),
+  write: (symbol, entry) => writeJSON(insightFile(symbol), entry),
+});
+
+app.get("/api/insight", async (req, res) => {
+  const symbol = String(req.query.symbol || "").trim().toUpperCase();
+  if (!SYMBOL_RE.test(symbol)) return res.status(400).json({ error: "valid symbol required" });
+  try {
+    const data = await getInsight(symbol, { fresh: req.query.fresh === "1" });
+    if (!data) return res.status(404).json({ error: `${symbol} was not found on Yahoo Finance` });
+    res.json({ ...data, rates: data.capital && !data.fund ? await getRates(data) : null });
+  } catch (e) {
+    res.status(502).json({ error: "Yahoo Finance could not be reached: " + e.message });
+  }
+});
+
+// GET /api/intraday?symbol=AAPL&range=1d|5d|1m|3m → prices every 2, 15, 30 or 60 minutes (see getIntraday)
+app.get("/api/intraday", async (req, res) => {
+  const symbol = String(req.query.symbol || "").trim().toUpperCase(), range = String(req.query.range || "");
+  if (!SYMBOL_RE.test(symbol) || !isIntraday(range)) return res.status(400).json({ error: "valid symbol and range required" });
+  try { res.json(await getIntraday(symbol, range)); }
+  catch (e) { res.status(502).json({ error: `prices failed for ${symbol}: ` + e.message }); }
 });
 
 // ---- Portfolios ----

@@ -9,9 +9,9 @@ const toTicker = (symbol, type) =>
  * Ticker input with a search dropdown. Typing searches Yahoo (stocks / ETFs / crypto) or the Thai
  * fund list (funds) for the selected asset type; tickers already in the portfolio are listed first.
  * Free text still works: whatever is typed is the ticker unless a suggestion is picked.
- * known: [{ ticker, name? }] of the same asset type.
+ * known: [{ ticker, name? }] of the same asset type. onPick: called with the ticker when a suggestion is chosen.
  */
-export default function TickerSearch({ value, onChange, type, placeholder, known = [] }) {
+export default function TickerSearch({ value, onChange, type, placeholder, known = [], onPick }) {
   const [open, setOpen] = useState(false);
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -49,8 +49,10 @@ export default function TickerSearch({ value, onChange, type, placeholder, known
   }, [open]);
 
   const pick = item => {
-    onChange(item.held ? item.symbol : toTicker(item.symbol, type));
+    const ticker = item.held ? item.symbol : toTicker(item.symbol, type);
+    onChange(ticker);
     setOpen(false);
+    onPick?.(ticker);
   };
 
   const onKeyDown = e => {
@@ -63,6 +65,14 @@ export default function TickerSearch({ value, onChange, type, placeholder, known
     else if (e.key === "Enter") { e.preventDefault(); pick(items[Math.min(hi, items.length - 1)]); }
     else if (e.key === "Escape") setOpen(false);
   };
+
+  // Submitting the form around it (Enter, or its button) closes the menu
+  useEffect(() => {
+    const form = wrapRef.current?.closest("form");
+    const close = () => setOpen(false);
+    form?.addEventListener("submit", close);
+    return () => form?.removeEventListener("submit", close);
+  }, []);
 
   const showMenu = open && (items.length > 0 || (q && !loading));
   return (

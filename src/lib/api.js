@@ -18,10 +18,14 @@ const postJSON = async (url, body) => {
   return res.json();
 };
 
+// The server reuses a quote for a minute, unless "Refresh prices" was pressed since it was fetched
+let quotesAfter = 0;
+export const expireQuotes = () => { quotesAfter = Date.now(); };
+
 export async function fetchQuotes(tickers) {
   if (!tickers.length) return { quotes: {}, at: null };
   try {
-    const res = await fetch("/api/quotes?symbols=" + encodeURIComponent(tickers.join(",")));
+    const res = await fetch("/api/quotes?symbols=" + encodeURIComponent(tickers.join(",")) + (quotesAfter ? "&after=" + quotesAfter : ""));
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     return { quotes: data.quotes || {}, at: data.fetchedAt ? new Date(data.fetchedAt) : new Date() };
@@ -108,4 +112,19 @@ export async function searchSymbols(q, type, signal) {
   const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}`, { signal });
   if (!res.ok) throw new Error("HTTP " + res.status);
   return (await res.json()).results || [];
+}
+
+// Company data for the Insight mode; throws with the server's message. fresh: ask Yahoo again
+export async function fetchInsight(symbol, { signal, fresh } = {}) {
+  const res = await fetch("/api/insight?symbol=" + encodeURIComponent(symbol) + (fresh ? "&fresh=1" : ""), { signal });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+  return data;
+}
+
+// Prices within the day: { points: [{ t, close }], previousClose, timezone, session }. range: 1d | 5d | 1m | 3m
+export async function fetchIntraday(symbol, range) {
+  const res = await fetch(`/api/intraday?symbol=${encodeURIComponent(symbol)}&range=${range}`);
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
 }
