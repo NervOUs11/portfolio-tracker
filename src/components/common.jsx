@@ -30,6 +30,7 @@ export const Icon = {
   close: () => <Svg className="ln-icon icon-close" sw={2}><path d="M6 6l12 12M18 6L6 18" /></Svg>,
   figures: () => <Svg><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 10h18M10 10v10" /></Svg>,
   news: () => <Svg><path d="M4 5h13v14H6a2 2 0 0 1-2-2z" /><path d="M17 9h3v8a2 2 0 0 1-2 2h-1M7.5 9h6M7.5 12.5h6M7.5 16h4" /></Svg>,
+  compare: () => <Svg><rect x="3" y="4" width="7" height="16" rx="2" /><rect x="14" y="4" width="7" height="16" rx="2" /></Svg>,
   watchlist: () => <Svg><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></Svg>,
   lock: () => <Svg className="ln-icon" sw={2}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></Svg>,
   unlock: () => <Svg className="ln-icon" sw={2}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.6-1.8" /></Svg>,

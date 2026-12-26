@@ -2,19 +2,13 @@ import { useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
 import { loadPref, savePref } from "../lib/portfolio.js";
 import { fmtPrice } from "../lib/insight.js";
-import { dcf, dcfDefaults, firmDcf, firmDefaults, firmGrowth, implied, FOREVER, GOAL, HORIZONS } from "../lib/dcf.js";
+import { dcfDefaults, firmDefaults, firmGrowth, implied, GOAL } from "../lib/dcf.js";
+import { allStocks, savedGoal, savedStock, valuate, LIMITS } from "../lib/valuationInputs.js";
 import { useAnime, fadeUp } from "../hooks/anime.js";
 import { EpsForm, EpsResult, EpsSections } from "./EpsDcf.jsx";
 import { CashForm, CashResult, CashSections } from "./CashDcf.jsx";
 
-const LIMITS = { eps: [0.0001, 1e7], growth: [-0.5, 1], pe: [0.1, 500], years: [3, 10], rate: [0.03, 0.5], margin: [0, 0.9], fcf: [1, 1e16], wacc: [0.03, 0.3], forever: [0, 0.05] };
-const STOCK_KEYS = ["eps", "growth", "pe", "fcf", "wacc"];
 const METHODS = [["eps", "EPS and P/E"], ["fcf", "Free cash flow and WACC"]];
-const isObject = v => v && typeof v === "object" && !Array.isArray(v);
-/** Only usable numbers from what was saved. */
-const clean = (v, keys) => Object.fromEntries(keys.filter(k => isObject(v) && v[k] >= LIMITS[k][0] && v[k] <= LIMITS[k][1]).map(k => [k, v[k]]));
-const allStocks = () => { const v = loadPref("valuationStocks", {}); return isObject(v) ? v : {}; };
-
 /**
  * Valuation: a share price from one of two DCFs. "eps": earnings per share and a P/E (EpsDcf.jsx); "fcf": the textbook one,
  * free cash flow, WACC and growth forever (CashDcf.jsx). Figures of the company changed by hand are kept per stock; the years,
@@ -33,12 +27,8 @@ function Model({ d, price, ccy }) {
   useAnime(ref, () => { animate(":scope > section, :scope > .val-split", fadeUp({ delay: stagger(60) })); }, []);
   const start = useMemo(() => dcfDefaults(d), [d]), firm = useMemo(() => firmDefaults(d), [d]);
   const [method, setMethod] = useState(() => (loadPref("valuationMethod", "eps") === "fcf" ? "fcf" : "eps"));
-  const [stock, setStock] = useState(() => clean(allStocks()[d.symbol], STOCK_KEYS));
-  const [goal, setGoal] = useState(() => {
-    const g = clean(loadPref("valuationGoal", {}), ["years", "rate", "margin", "forever"]);
-    if (!HORIZONS.includes(g.years)) delete g.years;
-    return g;
-  });
+  const [stock, setStock] = useState(() => savedStock(d.symbol));
+  const [goal, setGoal] = useState(savedGoal);
   const [resets, setResets] = useState(0); // new fields, so nothing half-typed stays behind
 
   const saveStock = next => {
@@ -53,9 +43,7 @@ function Model({ d, price, ccy }) {
     ? { limits: LIMITS[key], tip: TIPS[key], changed: key in goal, onChange: v => saveGoal(put(goal, key, v)) }
     : { limits: LIMITS[key], tip: TIPS[key], changed: key in stock, onChange: v => saveStock(put(stock, key, v)) });
 
-  const a = { eps: start.eps, growth: start.growth, pe: start.pe, fcf: firm?.fcf ?? null, wacc: firm?.wacc ?? null, forever: FOREVER, ...GOAL, ...stock, ...goal };
-  const firmInput = firm && { ...firm, ...a };
-  const r = dcf(a), now = implied(a, price), whole = firm && firmDcf(firmInput), byCash = method === "fcf";
+  const { a, r, firmInput, whole } = valuate({ start, firm, stock, goal }), now = implied(a, price), byCash = method === "fcf";
   const money = v => fmtPrice(v, ccy);
 
   const shared = { d, a, start, field, price, money, ccy, setYears: y => saveGoal(put(goal, "years", y === GOAL.years ? null : y)) };

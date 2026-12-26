@@ -21,6 +21,26 @@ export const fmtShare = n => n == null ? "–" : (n * 100).toFixed(2) + "%";
 /** Change in % from `before` to `now`; null when it started at zero or a loss. */
 export const growthOf = (now, before) => now == null || before == null || before <= 0 ? null : (now / before - 1) * 100;
 
+/** The last fiscal year's free cash flow as a share of the market value; null without both, or the exchange rate between them. */
+export function fcfYield(d) {
+  const flow = d.health?.freeCashflow, worth = d.valuation?.marketCap;
+  const rate = !d.financialCurrency || d.financialCurrency === majorCcy(d.currency) ? 1 : d.rates?.major;
+  return d.fund || flow == null || !(worth > 0) || !(rate > 0) ? null : (flow * rate) / worth;
+}
+
+/** Middle, lowest and highest P/E of the past, and since when; null with fewer than three. The middle one, as a year with hardly any profit can be in the thousands. */
+export function peStats(history) {
+  if (!(history?.length >= 3)) return null;
+  const v = history.map(p => p.pe).sort((a, b) => a - b), m = v.length >> 1;
+  return { median: v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2, low: v[0], high: v.at(-1), since: history[0].date.slice(0, 4) };
+}
+
+/** Shares of revenue in each period: [{ date, gross, operating, net, fcf }], null where a figure is missing. */
+export const marginRows = rows => rows.map(r => {
+  const of = k => (r.revenue > 0 && r[k] != null ? r[k] / r.revenue : null);
+  return { date: r.date, gross: of("grossProfit"), operating: of("operatingIncome"), net: of("netIncome"), fcf: of("freeCashFlow") };
+});
+
 const pct = n => Math.abs(n).toFixed(1) + "%";
 
 /**
@@ -38,7 +58,7 @@ export function highlights(d, price) {
   if (g.eps != null) add("eps", updown(g.eps), `กำไรต่อหุ้นไตรมาสล่าสุด${g.eps >= 0 ? "โต" : "ลดลง"} ${pct(g.eps * 100)} จากปีก่อน`);
   if (m.net != null) add("margin", updown(m.net), m.net >= 0 ? `ขายได้ 100 เหลือเป็นกำไรสุทธิ ${(m.net * 100).toFixed(1)}` : `ยังขาดทุน: ขายได้ 100 ขาดทุน ${(-m.net * 100).toFixed(1)}`);
   if (h.freeCashflow != null && !d.fund) add("fcf", updown(h.freeCashflow), h.freeCashflow >= 0
-    ? `กระแสเงินสดอิสระปีบัญชีล่าสุดเป็นบวก ${fmtBig(h.freeCashflow, d.financialCurrency)}` : `กระแสเงินสดอิสระปีบัญชีล่าสุดติดลบ ${fmtBig(-h.freeCashflow, d.financialCurrency)}`);
+    ? `กระแสเงินสดอิสระปีบัญชีล่าสุดเป็นบวก ${fmtBig(h.freeCashflow, d.financialCurrency)}${fcfYield(d) != null ? ` คิดเป็น ${pct(fcfYield(d) * 100)} ของ market cap` : ""}` : `กระแสเงินสดอิสระปีบัญชีล่าสุดติดลบ ${fmtBig(-h.freeCashflow, d.financialCurrency)}`);
   if (e.history.length) {
     const known = e.history.filter(x => x.estimate != null), beat = known.filter(x => x.actual > x.estimate).length;
     if (known.length) add("beat", "info", `กำไรต่อหุ้นดีกว่าที่นักวิเคราะห์คาด ${beat} จาก ${known.length} ไตรมาสล่าสุด`);
@@ -122,7 +142,7 @@ export function dateTicks(points, range, tz, max) {
 
 // ---------- The pages of the Insight mode ----------
 export const INSIGHT_VIEWS = [["insight", "Overview"], ["figures", "Key figures"], ["financials", "Financials"], ["analysts", "Analysts & earnings"],
-  ["holdings", "Holdings"], ["news", "News"], ["valuation", "Valuation"]];
+  ["holdings", "Holdings"], ["news", "News"], ["compare", "Compare"], ["valuation", "Valuation"]];
 const COMPANY_ONLY = ["financials", "analysts", "valuation"], FUND_ONLY = ["holdings"];
 export const viewsFor = fund => INSIGHT_VIEWS.filter(([id]) => !(fund ? COMPANY_ONLY : FUND_ONLY).includes(id));
 /** The page to show when the chosen one doesn't exist for this kind: a company's pages become a fund's holdings, and back. */

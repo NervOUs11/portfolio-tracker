@@ -7,7 +7,7 @@ import { useSelectionPill } from "../hooks/selectionPill.js";
 import { Icon } from "./common.jsx";
 import PixelDust from "./PixelDust.jsx";
 
-const ICONS = { insight: Icon.logo, figures: Icon.figures, financials: Icon.performance, analysts: Icon.goal, holdings: Icon.holdings, news: Icon.news, valuation: Icon.simulate };
+const ICONS = { insight: Icon.logo, figures: Icon.figures, financials: Icon.performance, analysts: Icon.goal, holdings: Icon.holdings, news: Icon.news, compare: Icon.compare, valuation: Icon.simulate };
 
 /** Sidebar of the Insight mode: its pages (a fund has other ones than a company), then the stocks and ETFs on the open portfolio's Watchlist page
  *  (held ones included) and the ones opened recently. */

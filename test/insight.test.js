@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeInsight, createInsight } from "../insight.js";
 import { watchRows } from "../src/lib/assets.js";
-import { highlights, fmtBig, growthOf, axisSteps, dateTicks, sessionTicks, spreadLabels, viewOf, viewsFor } from "../src/lib/insight.js";
+import { highlights, fmtBig, growthOf, axisSteps, dateTicks, sessionTicks, spreadLabels, viewOf, viewsFor, fcfYield, marginRows, peStats } from "../src/lib/insight.js";
 
 const row = (type, ...xs) => ({ meta: { type: [type] }, [type]: xs.map(([asOfDate, raw]) => ({ asOfDate, currencyCode: "USD", reportedValue: { raw } })) });
 const v = raw => ({ raw });
@@ -136,7 +136,29 @@ test("labels on the price scale stay inside it and apart", () => {
 });
 
 test("insight pages: a fund and a company have different ones", () => {
-  assert.deepEqual(viewsFor(true).map(([id]) => id), ["insight", "figures", "holdings", "news"]);
+  assert.deepEqual(viewsFor(true).map(([id]) => id), ["insight", "figures", "holdings", "news", "compare"]);
   assert.ok(!viewsFor(false).some(([id]) => id === "holdings"));
   assert.deepEqual([viewOf("news", true), viewOf("financials", true), viewOf("holdings", false), viewOf("valuation", false)], ["news", "holdings", "financials", "valuation"]);
+});
+
+test("free cash flow yield: in one currency, or not at all", () => {
+  const d = (more = {}) => ({ health: { freeCashflow: 50 }, valuation: { marketCap: 1000 }, currency: "USD", financialCurrency: "USD", ...more });
+  assert.equal(fcfYield(d()), 0.05);
+  assert.equal(fcfYield(d({ currency: "GBp", financialCurrency: "GBP" })), 0.05);
+  assert.equal(fcfYield(d({ financialCurrency: "TWD", rates: { major: 0.5 } })), 0.025);
+  assert.equal(fcfYield(d({ financialCurrency: "TWD", rates: null })), null);
+  assert.equal(fcfYield(d({ valuation: { marketCap: null } })), null);
+});
+
+test("past P/E: years and quarters once each, without losses; the middle value", () => {
+  const d = normalizeInsight("X", { series: [row("annualTotalRevenue", ["2025-12-31", 1]),
+    row("annualPeRatio", ["2023-12-31", 1500], ["2024-12-31", 20], ["2025-12-31", 30]), row("quarterlyPeRatio", ["2025-12-31", 30], ["2026-03-31", -4], ["2026-06-30", 24])] });
+  assert.deepEqual(d.peHistory.map(p => p.pe), [1500, 20, 30, 24]);
+  assert.deepEqual(peStats(d.peHistory), { median: 27, low: 20, high: 1500, since: "2023" });
+  assert.equal(peStats(d.peHistory.slice(0, 2)), null);
+});
+
+test("margins are shares of revenue", () => {
+  assert.deepEqual(marginRows([{ date: "a", revenue: 200, grossProfit: 100, operatingIncome: null, netIncome: -20, freeCashFlow: 10 }, { date: "b", revenue: null, netIncome: 1 }]),
+    [{ date: "a", gross: 0.5, operating: null, net: -0.1, fcf: 0.05 }, { date: "b", gross: null, operating: null, net: null, fcf: null }]);
 });

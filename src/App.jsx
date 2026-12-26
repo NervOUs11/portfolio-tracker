@@ -386,7 +386,7 @@ export default function App() {
       <main className="main" ref={mainRef}>
         {mode === "insight" && (
           <div className="container">
-            <InsightPage view={insightView} symbol={insight.symbol} onSymbol={openInsight} onLoaded={insightLoaded} refreshKey={refreshKey} />
+            <InsightPage view={insightView} symbol={insight.symbol} onSymbol={openInsight} onLoaded={insightLoaded} holdings={holdings} refreshKey={refreshKey} />
           </div>
         )}
         {/* hidden, not unmounted: the pages keep their filters and forms */}

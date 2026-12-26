@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
 import * as api from "../lib/api.js";
 import { fmtPct, plClass, CHART_COLORS as C, loadPref, savePref } from "../lib/portfolio.js";
-import { fmtBig, fmtPrice, fmtRatioX, fmtShare, growthOf, highlights, majorCcy, axisSteps, viewOf, INSIGHT_VIEWS } from "../lib/insight.js";
+import { fmtBig, fmtPrice, fmtRatioX, fmtShare, growthOf, highlights, majorCcy, axisSteps, fcfYield, marginRows, peStats, viewOf, INSIGHT_VIEWS } from "../lib/insight.js";
 import { useChartStyle } from "../lib/chartStyle.js";
 import { useAnime, fadeUp } from "../hooks/anime.js";
 import { Icon, SectionHead, showTip, hideTip } from "../components/common.jsx";
 import { BarShape } from "../components/SeriesShape.jsx";
+import Compare from "../components/Compare.jsx";
+import LineChart from "../components/LineChart.jsx";
 import Valuation from "../components/Valuation.jsx";
 import StockChart from "../components/StockChart.jsx";
 import TickerSearch from "../components/TickerSearch.jsx";
@@ -24,7 +26,7 @@ const num = (v, digits = 2) => (v == null ? "–" : v.toFixed(digits));
  * Insight mode: what Yahoo has on one stock or ETF, from any market it covers, spread over the pages of INSIGHT_VIEWS; the
  * last one works out what a company is worth. Money is in the stock's own currency, and nothing here comes from the portfolios.
  */
-export default function InsightPage({ view: chosen, symbol, onSymbol, onLoaded, refreshKey }) {
+export default function InsightPage({ view: chosen, symbol, onSymbol, onLoaded, holdings, refreshKey }) {
   const [query, setQuery] = useState("");
   const [retry, setRetry] = useState(0);
   const [info, setInfo] = useState({ status: "loading" });
@@ -106,7 +108,8 @@ export default function InsightPage({ view: chosen, symbol, onSymbol, onLoaded, 
         </div>
       )}
       {symbol && d && d.symbol === symbol && view === "valuation" && <Valuation key={symbol} d={d} quote={quote} />}
-      {symbol && d && d.symbol === symbol && view !== "valuation" && (
+      {symbol && d && d.symbol === symbol && view === "compare" && <Compare key={symbol} d={d} quote={quote} holdings={holdings} refreshKey={refreshKey} onOpen={s => onSymbol(s, "insight")} />}
+      {symbol && d && d.symbol === symbol && PAGES[view] && (
         <Page key={symbol + view} view={view} d={d} quote={quote} hist={hist} onSymbol={open}
           refreshKey={refreshKey} onUpdate={update} updating={updating} />
       )}
@@ -189,11 +192,12 @@ function Overview({ d, price }) {
 function KeyFigures({ d, ccy }) {
   const { valuation: v, margins: m, growth: g, health: h, dividend: div, trading: t, fund } = d;
   const big = majorCcy(ccy), fin = d.financialCurrency || big;
-  return (
+  return <>
     <section>
       <SectionHead title="Ratios and price" infoTitle="Key figures · ตัวเลขสำคัญ" info={<>
         <p><b>P/E</b> ราคาเป็นกี่เท่าของกำไรต่อหุ้น 12 เดือนล่าสุด · <b>Forward P/E</b> ใช้กำไรที่นักวิเคราะห์คาด · <b>PEG</b> P/E เทียบกับอัตราโตของกำไร</p>
         <p><b>P/B</b> ราคาเทียบมูลค่าทางบัญชี · <b>P/S</b> เทียบยอดขาย · <b>EV/EBITDA</b> มูลค่ากิจการรวมหนี้ เทียบกำไรก่อนดอกเบี้ย ภาษี และค่าเสื่อม</p>
+          <p><b>FCF yield</b> กระแสเงินสดอิสระปีบัญชีล่าสุด ÷ market cap เช่น 3% คือบริษัทเหลือเงินสดปีละ 3 จากราคา 100 เทียบกับดอกเบี้ยพันธบัตรได้ แต่ปีที่ลงทุนหนักจะต่ำกว่าปกติ และใช้กับธนาคารไม่ได้</p>
         <p><b>ROE</b> กำไรต่อเงินของผู้ถือหุ้น · <b>Debt / equity</b> หนี้เทียบส่วนของผู้ถือหุ้น · <b>Current ratio</b> สินทรัพย์หมุนเวียนเทียบหนี้ระยะสั้น · <b>Beta</b> แกว่งมากกว่าตลาด (เกิน 1) หรือน้อยกว่า</p>
         <p><b>Revenue / EPS growth</b> ไตรมาสล่าสุดเทียบไตรมาสเดียวกันของปีก่อน · <b>Debt</b> อาจรวมหนี้สัญญาเช่า จึงสูงกว่าในหน้า Financials ได้</p>
         <p>“–” คือ Yahoo ไม่มีข้อมูล หรืองบอยู่คนละสกุลเงินกับราคาจนอัตราส่วนเทียบกันไม่ได้</p>
@@ -204,7 +208,7 @@ function KeyFigures({ d, ccy }) {
             ["Return / year, 3Y", fmtShare(fund.return3y)], ["Return / year, 5Y", fmtShare(fund.return5y)], ["P/E of holdings", num(v.pe)]]} />
         ) : !d.etfReceipt && <>
           <Figures title="Valuation" rows={[["Market cap", fmtBig(v.marketCap, big)], ["P/E", num(v.pe)], ["Forward P/E", num(v.forwardPe)], ["PEG", num(v.peg)],
-            ["P/B", num(v.pb)], ["P/S", num(v.ps)], ["EV/EBITDA", num(v.evEbitda)]]} />
+            ["P/B", num(v.pb)], ["P/S", num(v.ps)], ["EV/EBITDA", num(v.evEbitda)], ["FCF yield", fmtShare(fcfYield(d))]]} />
           <Figures title="Profitability" rows={[["Gross margin", fmtShare(m.gross)], ["Operating margin", fmtShare(m.operating)], ["Net margin", fmtShare(m.net)],
             ["ROE", fmtShare(m.roe)], ["ROA", fmtShare(m.roa)], ["Revenue growth", signedShare(g.revenue)], ["EPS growth", signedShare(g.eps)]]} />
           <Figures title="Financial health" rows={[["Cash", fmtBig(h.cash, fin)], ["Debt", fmtBig(h.debt, fin)], ["Debt / equity", fmtRatioX(h.debtToEquity)],
@@ -212,6 +216,34 @@ function KeyFigures({ d, ccy }) {
         </>}
         <Figures title="Price & dividend" rows={[["52-week low", fmtPrice(t.low52, ccy)], ["52-week high", fmtPrice(t.high52, ccy)], ["200-day average", fmtPrice(t.ma200, ccy)],
           ["Beta", num(t.beta)], ["Dividend yield", fmtShare(div.yield)], ...(fund ? [] : [["Payout ratio", fmtShare(div.payout)]]), ["Ex-dividend date", fullDate(div.exDate)]]} />
+      </div>
+    </section>
+    {!fund && peStats(d.peHistory) && <PastPe history={d.peHistory} now={v.pe} />}
+  </>;
+}
+
+const PE_SERIES = [{ id: "pe", name: "P/E", color: C.v }];
+/** P/E at the end of past years and quarters, and now, against their middle value. */
+function PastPe({ history, now }) {
+  const s = peStats(history), pos = now > 0 ? (now / s.median - 1) * 100 : null;
+  const points = useMemo(() => {
+    const out = history.map(p => ({ label: monthYear(p.date), x: Date.parse(p.date), values: { pe: p.pe } }));
+    return now > 0 ? [...out, { label: "Now", x: Date.now(), values: { pe: now } }] : out;
+  }, [history, now]);
+  return (
+    <section>
+      <SectionHead title="P/E over time" sub={`since ${s.since}`} infoTitle="P/E over time · P/E ย้อนหลัง" info={<>
+        <p>P/E ณ สิ้นปีบัญชีและสิ้นไตรมาสล่าสุดเท่าที่ Yahoo มี (ราว 3–4 ปี) เส้นประคือค่ากลาง (median) ของจุดในอดีต ไม่รวมตอนนี้</p>
+        <p>จุดในช่วงปีล่าสุดมีถี่กว่า ค่ากลางจึงเอนไปทางช่วงหลัง และช่วงที่ขาดทุนไม่มี P/E</p>
+        <p>P/E สูงกว่าอดีตอาจแปลว่าหุ้นแพงขึ้น หรือตลาดคาดว่ากำไรจะโตเร็วกว่าเดิม ถ้ากำไรลดลงชั่วคราว P/E ก็สูงขึ้นได้เช่นกัน</p>
+      </>} />
+      <div className="panel">
+        <dl className="pe-stats">
+          {[["Now", now > 0 ? now : null], ["Median", s.median], ["Lowest", s.low], ["Highest", s.high]].map(([l, x]) => <div key={l}><dt>{l}</dt><dd>{x == null ? "–" : x.toFixed(1)}</dd></div>)}
+        </dl>
+        <LineChart points={points} series={PE_SERIES} mark={s.median} fmt={x => +x.toFixed(1) + ""} label={`P/E since ${s.since}: median ${s.median.toFixed(1)}, lowest ${s.low.toFixed(1)}, highest ${s.high.toFixed(1)}`} />
+        <div className="sc-key"><i />Median {s.median.toFixed(1)}</div>
+        {pos != null && <p className="val-note">{Math.abs(pos) < 5 ? "P/E ตอนนี้ใกล้เคียงกับค่ากลางในอดีต" : `P/E ตอนนี้${pos > 0 ? "สูง" : "ต่ำ"}กว่าค่ากลางในอดีต ${Math.abs(pos).toFixed(0)}%`}</p>}
       </div>
     </section>
   );
@@ -280,7 +312,7 @@ function Financials({ annual, quarterly, ccy }) {
   const view = want === "annual" ? (annual.length ? "annual" : "quarterly") : quarterly.length ? "quarterly" : "annual";
   const rows = view === "annual" ? annual : quarterly;
   const label = r => (view === "annual" ? "FY " + r.date.slice(0, 4) : monthYear(r.date));
-  return (
+  return <>
     <section>
       <SectionHead title="Statements" sub={"in " + ccy} infoTitle="Financials · งบการเงิน" info={<>
         <p><b>Revenue</b> รายได้ · <b>Net income</b> กำไรสุทธิ · <b>Free cash flow</b> เงินสดที่เหลือหลังลงทุนในกิจการ</p>
@@ -310,6 +342,44 @@ function Financials({ annual, quarterly, ccy }) {
             </tbody>
           </table>
         </div>
+      </div>
+    </section>
+    <Margins rows={rows} label={label} annual={view === "annual"} />
+  </>;
+}
+
+const MARGINS = [["gross", "Gross margin", C.v], ["operating", "Operating margin", C.voo], ["net", "Net margin", C.qqq], ["fcf", "Free cash flow margin", null]];
+
+/** What is left of every 100 of revenue at each step, period by period. */
+function Margins({ rows, label, annual }) {
+  const list = useMemo(() => marginRows(rows), [rows]);
+  const known = MARGINS.filter(([k]) => list.filter(r => r[k] != null).length > 1);
+  const series = useMemo(() => MARGINS.filter(([k, , color]) => color && list.filter(r => r[k] != null).length > 1).map(([id, name, color]) => ({ id, name, color })), [list]);
+  const points = useMemo(() => list.map(r => ({ label: label(r), values: r })), [list]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!series.length) return null;
+  const nets = list.filter(r => r.net != null), change = nets.length > 1 ? (nets.at(-1).net - nets[0].net) * 100 : null;
+  return (
+    <section>
+      <SectionHead title="Margins" sub={annual ? "by fiscal year" : "by quarter"} infoTitle="Margins · อัตรากำไร" info={<>
+        <p>ขายได้ 100 เหลือเท่าไรในแต่ละขั้น <b>Gross</b> หลังหักต้นทุนสินค้า · <b>Operating</b> หลังหักค่าใช้จ่ายดำเนินงาน · <b>Net</b> หลังหักดอกเบี้ยและภาษี · <b>Free cash flow</b> เงินสดที่เหลือหลังลงทุน</p>
+        <p>เส้นที่สูงขึ้นคือบริษัททำกำไรจากยอดขายได้ดีขึ้น รายไตรมาสอาจขึ้นลงตามฤดูกาล ควรเทียบกับไตรมาสเดียวกันของปีก่อน</p>
+        <p>ตัวเลขเล็กในตารางคือการเปลี่ยนแปลงจากช่วงก่อนหน้า หน่วยเป็นจุด (pp) เช่น จาก 20% เป็น 22% คือ +2.0 pp</p>
+      </>} />
+      <div className="panel">
+        <LineChart points={points} series={series} fmt={v => +(v * 100).toFixed(1) + "%"} label={`${series.map(s => s.name).join(", ")} per period; the same figures are in the table below`} />
+        <div className="chart-legend in-legend">{series.map(s => <span key={s.id}><i style={{ background: s.color }} />{s.name}</span>)}</div>
+        <div className="table-wrap">
+          <table className="year-table in-fin">
+            <thead><tr><th className="left">{annual ? "Fiscal year" : "Quarter ending"}</th>{list.map((r, i) => <th key={r.date}>{label(rows[i])}</th>)}</tr></thead>
+            <tbody>{known.map(([k, l]) => (
+              <tr key={k}><td className="left">{l}</td>{list.map((r, i) => {
+                const ch = i && r[k] != null && list[i - 1][k] != null ? (r[k] - list[i - 1][k]) * 100 : null;
+                return <td key={r.date}>{r[k] == null ? "–" : (r[k] * 100).toFixed(1) + "%"}{ch != null && <small className={plClass(ch)}>{ch >= 0 ? "+" : "−"}{Math.abs(ch).toFixed(1)} pp</small>}</td>;
+              })}</tr>
+            ))}</tbody>
+          </table>
+        </div>
+        {change != null && <p className="val-note">Net margin {Math.abs(change) < 0.5 ? "แทบไม่เปลี่ยน" : `${change > 0 ? "เพิ่มขึ้น" : "ลดลง"} ${Math.abs(change).toFixed(1)} จุด`} จาก {label(nets[0])} ถึง {label(nets.at(-1))}</p>}
       </div>
     </section>
   );

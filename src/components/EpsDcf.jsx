@@ -1,12 +1,12 @@
 import { fmtPct } from "../lib/portfolio.js";
-import { fmtBig } from "../lib/insight.js";
+import { fmtBig, peStats } from "../lib/insight.js";
 import { dcf, GOAL, MAX_GROWTH, MAX_PE, STEADY, TERMINAL, USUAL_GROWTH, USUAL_PE } from "../lib/dcf.js";
 import PriceBar from "./PriceBar.jsx";
 import { Field, GrowthField, Limits, OWN, Sources, Sum, Term, Timeline, WhatIf, YearsField, pc, powers, short, up } from "./ValuationParts.jsx";
 
 // ---------- The DCF from earnings per share: the fields and price scale, then how it is worked out ----------
 export function EpsForm({ d, a, r, start, field, setYears, money, ccy }) {
-  const { eps, forwardEps, pe, forwardPe } = d.valuation;
+  const { eps, forwardEps, pe, forwardPe } = d.valuation, past = peStats(d.peHistory);
   const choices = [["last 12 months", eps], ["expected next year", forwardEps]].filter(([, v]) => v > 0);
   return <>
     <Term name={`Earnings of years 1 to ${a.years}`} kind="earned" value={r && money(r.earned)}>
@@ -16,7 +16,7 @@ export function EpsForm({ d, a, r, start, field, setYears, money, ccy }) {
     </Term>
     <Term sign="+" name="Terminal value" kind="terminal" value={r && money(r.terminal)}>
       <Field label={`P/E in year ${a.years}`} value={a.pe} scale={1} {...field("pe")}
-        hint={[pe > 0 && `Now ${pe.toFixed(1)}`, forwardPe > 0 && `${forwardPe.toFixed(1)} on expected EPS`].filter(Boolean).join(", ") || "Yahoo has no P/E"} />
+        hint={[pe > 0 && `Now ${pe.toFixed(1)}`, forwardPe > 0 && `${forwardPe.toFixed(1)} on expected EPS`, past && `${past.median.toFixed(1)} median since ${past.since}`].filter(Boolean).join(", ") || "Yahoo has no P/E"} />
       <YearsField {...{ a, setYears }} />
     </Term>
     <Term sign="=" name="Fair value today" value={r && money(r.fair)}>

@@ -66,11 +66,14 @@ ones opened, and any other can be searched for. The ticker detail drawer also li
 It has a page for each subject, chosen in the sidebar:
 - **Overview** — live price and chart (every 2 minutes on 1D, 15 minutes on 5D, 30 minutes on 1M, hourly on 3M, in the
   exchange's time; daily closes from 6M to 5Y), **At a glance** (short factual lines in Thai, not a recommendation) and the profile
-- **Key figures** — valuation, profitability, financial health, 52-week range and dividend; for an ETF its costs and returns
-- **Financials** — revenue, net income, free cash flow and more, by fiscal year or quarter
+- **Key figures** — valuation (free cash flow yield included), profitability, financial health, 52-week range and dividend; for an ETF its costs and returns.
+  **P/E over time** shows the P/E at the end of past fiscal years and quarters (3–4 years, as far as Yahoo goes) and their median
+- **Financials** — revenue, net income, free cash flow and more, by fiscal year or quarter, and the trend of the margins
 - **Analysts & earnings** — price targets, ratings, and earnings per share against estimates
 - **Holdings** — an ETF's top holdings and sectors, in place of the company pages
 - **News** — the latest headlines
+- **Compare** — the open stock beside up to three others: valuation, fair value (from the Valuation page, with your own inputs),
+  profitability, growth and debt
 - **Valuation** — a share price from one of two DCFs, chosen at the top of the page:
   - **EPS and P/E**: every year's EPS plus a terminal value (the last EPS × the P/E expected then), discounted at the return you
     want. EPS and P/E (today's, at most 20) start from Yahoo's figures. All earnings count as the shareholder's, so companies that

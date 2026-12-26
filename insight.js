@@ -23,8 +23,8 @@ const STATEMENT = {
 const CAPITAL = { interest: "InterestExpense", tax: "TaxRateForCalcs", debt: "TotalDebt", minority: "MinorityInterest",
   cash: "CashCashEquivalentsAndShortTermInvestments", cashOnly: "CashAndCashEquivalents" };
 const EV_EBITDA = "trailingEnterprisesValueEBITDARatio";
-const SERIES_TYPES = [...new Set([...Object.values(STATEMENT).flat(), ...Object.values(CAPITAL)])].flatMap(t => ["annual" + t, "quarterly" + t]).concat(EV_EBITDA);
-const SERIES_VERSION = 2; // raise when SERIES_TYPES changes: older saved answers lack the new figures
+const SERIES_TYPES = [...new Set([...Object.values(STATEMENT).flat(), ...Object.values(CAPITAL), "PeRatio"])].flatMap(t => ["annual" + t, "quarterly" + t]).concat(EV_EBITDA);
+const SERIES_VERSION = 3; // raise when SERIES_TYPES changes: older saved answers lack the new figures
 
 async function fetchSeries(symbol) {
   const now = Math.floor(Date.now() / 1000), s = encodeURIComponent(symbol);
@@ -98,6 +98,11 @@ function capital(series, annual) {
   };
 }
 
+/** P/E at the end of each fiscal year and the last quarters, oldest first: [{ date, pe }]. None from a loss. */
+const peHistory = series => Object.entries(Object.fromEntries(["annualPeRatio", "quarterlyPeRatio"].flatMap(t => series[t] || [])
+  .filter(x => x.asOfDate && raw(x.reportedValue) > 0).map(x => [x.asOfDate, raw(x.reportedValue)])))
+  .sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, pe]) => ({ date, pe }));
+
 const SECTORS = { realestate: "Real estate", consumer_cyclical: "Consumer cyclical", basic_materials: "Basic materials",
   consumer_defensive: "Consumer defensive", technology: "Technology", communication_services: "Communication",
   financial_services: "Financials", utilities: "Utilities", industrials: "Industrials", energy: "Energy", healthcare: "Healthcare" };
@@ -167,7 +172,7 @@ export function normalizeInsight(symbol, { series: seriesResult, summary, search
       history: (s.earningsHistory?.history || []).filter(h => raw(h.epsActual) != null).map(h => ({
         quarter: day(h.quarter), actual: raw(h.epsActual), estimate: raw(h.epsEstimate), surprise: raw(h.surprisePercent), currency: text(h.currency) })),
     },
-    annual, quarterly, capital: { ...capital(series, annual), shares: raw(ks.impliedSharesOutstanding) }, // shares of every class
+    annual, quarterly, peHistory: peHistory(series), capital: { ...capital(series, annual), shares: raw(ks.impliedSharesOutstanding) }, // shares of every class
     fund: isFund ? {
       family: first(text(fp.family), text(ks.fundFamily)), category: first(text(fp.categoryName), text(ks.category)),
       expenseRatio: first(raw(fees.annualReportExpenseRatio), raw(ks.annualReportExpenseRatio)), assets: raw(sd.totalAssets),
@@ -187,7 +192,7 @@ export function normalizeInsight(symbol, { series: seriesResult, summary, search
     const blank = o => Object.fromEntries(Object.keys(o).map(k => [k, null]));
     for (const k of ["valuation", "margins", "growth", "health"]) data[k] = blank(data[k]);
     Object.assign(data.profile, { sector: null, industry: null });
-    Object.assign(data, { annual: [], quarterly: [], capital: null, analysts: null, earnings: { ...data.earnings, nextDate: null, epsEstimate: null, history: [] } });
+    Object.assign(data, { annual: [], quarterly: [], peHistory: [], capital: null, analysts: null, earnings: { ...data.earnings, nextDate: null, epsEstimate: null, history: [] } });
   }
   return data;
 }
