@@ -43,7 +43,7 @@ export default function SettingsDrawer({ onClose, tab, setTab, look, onChange })
       {tab === "charts" && <>
         <SamplePicker title="Chart style" name="chart-style" options={CHART_STYLES} value={look.chart} onChange={set("chart")}
           sample={id => <ChartSample styleId={id} />} />
-        <p className="set-note">Changes every chart: allocation, portfolio value, drawdown, ticker prices, dividends, goals and heatmaps.
+        <p className="set-note">Changes every chart: allocation, portfolio value, drawdown, ticker prices, dividends, goals, heatmaps, Insight and Valuation.
           On long ranges Pixel draws one closing value per few days; the tooltip still shows every day.</p>
       </>}
       {tab === "streak" && <StreakSettings value={look.streak} onChange={set("streak")} />}

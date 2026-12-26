@@ -5,6 +5,7 @@ import { useAnime } from "../hooks/anime.js";
 import { CASH_ID } from "../lib/wallet.js";
 import { skinOf } from "../lib/appearance.js";
 import { useSelectionPill } from "../hooks/selectionPill.js";
+import InsightNav from "./InsightNav.jsx";
 import PixelDust, { DUST_YELLOW } from "./PixelDust.jsx";
 
 // Highlight colours: `rgb` tints the pill (CSS --pill), `dust` colours its pixels
@@ -24,7 +25,7 @@ export const TABS = [
 export const ALL_ID = "__all__"; // "Main": every portfolio combined
 
 export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefresh, onReset,
-  portfolios, activeId, onSelect, onCreate, onRename, onDelete, onBackup, onSettings, look, cashMode = false }) {
+  portfolios, activeId, onSelect, onCreate, onRename, onDelete, onBackup, onSettings, look, cashMode = false, mode, onMode, insight }) {
   const portfolioSkin = useMemo(() => ({ ...skinOf(look.pfColor), look: look.pfLook }), [look.pfColor, look.pfLook]);
   const tabSkin = useMemo(() => ({ ...skinOf(look.tabColor), look: look.tabLook }), [look.tabColor, look.tabLook]);
   const navRef = useRef(null);
@@ -47,6 +48,7 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
   useSelectionPill(pfRef, pfPillRef, ".pf-item.active", pfSkin, [activeId, portfolios.length, pfSkin], look.move);
 
   const settings = <button className="side-action" onClick={onSettings} title="Settings"><Icon.settings /><span>Settings</span></button>;
+  const inInsight = mode === "insight"; // the portfolio lists stay mounted, hidden, so their highlights keep their place
   let lastGroup = null;
   return (
     <aside className="sidebar" ref={ref} data-card={look.sideMaterial}>
@@ -57,7 +59,13 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
           <div className="brand-sub">Stocks · ETFs · Thai funds · Crypto</div>
         </div>
       </div>
-      <div className="pf-section" ref={pfRef} data-look={look.pfLook} style={{ "--pf": portfolioSkin.rgb, "--on": pfSkin.on }}>
+      <div className="sim-modes mode-toggle" role="group" aria-label="Mode">
+        {[["portfolio", "Portfolio"], ["insight", "Insight"]].map(([k, l]) => (
+          <button key={k} type="button" aria-pressed={mode === k} className={"sim-mode-btn" + (mode === k ? " active" : "")} onClick={() => onMode(k)}>{l}</button>
+        ))}
+      </div>
+      {inInsight && <InsightNav {...insight} look={look} />}
+      <div className="pf-section" ref={pfRef} data-look={look.pfLook} style={{ display: inInsight ? "none" : undefined, "--pf": portfolioSkin.rgb, "--on": pfSkin.on }}>
         <div className="nav-label">Portfolios</div>
         <div className="sel-pill" ref={pfPillRef} data-look={look.pfLook} data-fx={look.idleFx} style={{ "--pill": pfSkin.rgb }}>{look.idleFx === "dust" && <PixelDust palette={pfSkin.dust} />}</div>
         <div className={"pf-item pf-all" + (activeId === ALL_ID ? " active" : "")}>
@@ -87,7 +95,7 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
         })}
         <button className="side-action pf-new" onClick={onCreate}><Icon.plus /><span>New portfolio</span></button>
       </div>
-      <nav className="nav" ref={navRef} data-look={look.tabLook} style={{ "--tab": look.tabColor, "--on": tabSkin.on, display: cashMode ? "none" : undefined }}>
+      <nav className="nav" ref={navRef} data-look={look.tabLook} style={{ "--tab": look.tabColor, "--on": tabSkin.on, display: cashMode || inInsight ? "none" : undefined }}>
         {hasData && <div className="sel-pill" ref={pillRef} data-look={look.tabLook} data-fx={look.idleFx} style={{ "--pill": tabSkin.rgb }}>{look.idleFx === "dust" && <PixelDust palette={tabSkin.dust} />}</div>}
         {TABS.map(t => {
           const label = t.group !== lastGroup ? <div className="nav-label" key={"g-" + t.group}>{t.group}</div> : null;
@@ -100,13 +108,19 @@ export default function Sidebar({ tab, setTab, hasData, live, quotesAt, onRefres
             </button>];
         })}
       </nav>
-      {!hasData && (
+      {inInsight && (
+        <div className="sidebar-foot">
+          <button className="side-action" onClick={onRefresh}><Icon.refresh /><span>Refresh prices</span></button>
+          {settings}
+        </div>
+      )}
+      {!inInsight && !hasData && (
         <div className="sidebar-foot">
           {onBackup && <button className="side-action" onClick={onBackup}><Icon.backup /><span>Backup & export</span></button>}
           {settings}
         </div>
       )}
-      {hasData && (
+      {!inInsight && hasData && (
         <div className="sidebar-foot">
           <button className="side-action" onClick={onRefresh}><Icon.refresh /><span>Refresh prices</span></button>
           {onBackup && <button className="side-action" onClick={onBackup}><Icon.backup /><span>Backup & export</span></button>}

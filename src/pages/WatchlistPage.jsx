@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
 import { fmtMoney, fmtPct, plClass } from "../lib/portfolio.js";
-import { ASSET_TYPES, quoteSymbol } from "../lib/assets.js";
+import { ASSET_TYPES, quoteSymbol, watchRows } from "../lib/assets.js";
 import * as api from "../lib/api.js";
 import { targetStatus, setPriceTarget } from "../lib/priceTargets.js";
 import { useAnime } from "../hooks/anime.js";
@@ -24,19 +24,7 @@ export default function WatchlistPage({ active, holdings, notes, setNotes, refre
     try { setWatch(await api.saveWatchlist(next)); } catch { /* server not running — keep it in memory */ }
   };
 
-  // Rows: held first (portfolio order), then watched-only tickers in the order they were added
-  const rows = useMemo(() => {
-    const out = holdings.map(p => ({
-      ticker: p.ticker, type: p.assetType || "stock", symbol: p.symbol, held: true,
-      watched: watch.some(w => w.ticker === p.ticker),
-    }));
-    const heldSyms = new Set(out.map(r => r.symbol));
-    for (const w of watch) {
-      const symbol = quoteSymbol(w.ticker, w.type);
-      if (!heldSyms.has(symbol)) out.push({ ticker: w.ticker, type: w.type, symbol, held: false, watched: true });
-    }
-    return out;
-  }, [holdings, watch]);
+  const rows = useMemo(() => watchRows(holdings, watch), [holdings, watch]);
 
   // Quotes for every row (held tickers included, so all rows use the same fresh source)
   const [quotes, setQuotes] = useState({});
