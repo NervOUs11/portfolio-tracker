@@ -104,6 +104,8 @@ export const loadWatchlist =() => getJSON("/api/watchlist", []);
 export const saveWatchlist = list => postJSON("/api/watchlist", list);
 export const loadPriceTargets = () => getJSON("/api/price-targets", {});
 export const savePriceTargets = t => postJSON("/api/price-targets", t);
+export const loadPacks = () => getJSON("/api/packs", {});
+export const savePacks = changes => postJSON("/api/packs", changes); // { TICKER: look or null }: the others stay
 export const loadTags = () => getJSON("/api/tags", {});
 export const saveTags = t => postJSON("/api/tags", t).catch(() => {});
 

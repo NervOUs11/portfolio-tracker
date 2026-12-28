@@ -6,11 +6,12 @@ import {
 } from "../lib/portfolio.js";
 import { useAnime, REDUCED_MOTION } from "../hooks/anime.js";
 import { Icon, Hint, SectionHead, useColumnDrag, sortRows } from "../components/common.jsx";
+import VendingMachine from "../components/VendingMachine.jsx";
 import Donut from "../components/Donut.jsx";
 import { exportSvgPng, today, slug } from "../lib/exportImage.js";
 import { AssetBadge } from "./ActivityPage.jsx";
 import { ASSET_TYPES, assetLabel, assetColor } from "../lib/assets.js";
-import { fmtCash, oneValue } from "../lib/wallet.js";
+import { cashRows, fmtCash, oneValue, shareText } from "../lib/wallet.js";
 
 // Persisted "unchecked" set for a pie filter
 function useUncheckedSet(key) {
@@ -25,12 +26,26 @@ function useUncheckedSet(key) {
   return [set, toggle, clear];
 }
 
-export default function HoldingsPage({ active, holdings, cashBalances, cashShare, rates, onOpenCash, cv, cashBase, tags, onTagsChange, realized, onOpenTicker, targets, onSaveTargets }) {
+export default function HoldingsPage({ active, holdings, machine, onBase, packs, onPacks, packsFailed, cashBalances, cashShare, rates, onOpenCash, cv, cashBase, tags, onTagsChange, realized, onOpenTicker, targets, onSaveTargets }) {
   const money = v => fmtMoney(v, cv.base);
+  // With the vending machine on (Settings) the holdings are in it or in the table; the choice is remembered
+  const [view, setViewState] = useState(() => (loadPref("holdingsView", "machine") === "table" ? "table" : "machine"));
+  const setView = v => { setViewState(v); savePref("holdingsView", v); };
+  const inMachine = machine && view === "machine";
   return (
     <>
       <section>
-        <h2>Holdings</h2>
+        <SectionHead title="Holdings">
+          {machine && (
+            <div className="chart-range seg-sm" role="group" aria-label="Show holdings as">
+              {[["machine", "Machine"], ["table", "Table"]].map(([k, l]) => (
+                <button key={k} type="button" aria-pressed={view === k} className={"cr-btn" + (view === k ? " active" : "")} onClick={() => setView(k)}>{l}</button>
+              ))}
+            </div>
+          )}
+        </SectionHead>
+        {inMachine ? <VendingMachine holdings={holdings} cv={cv} onBase={onBase} onOpenTicker={onOpenTicker} packs={packs} onPacks={onPacks} packsFailed={packsFailed}
+          cash={{ balances: cashBalances, share: cashShare, total: cashBase, rates, onOpen: onOpenCash }} /> : (
         <div className="panel table-wrap">
           <HoldingsTable holdings={holdings} tags={tags} onTagsChange={onTagsChange} active={active} base={cv.base} onOpenTicker={onOpenTicker} />
           <Hint style={{ fontSize: "calc(12px * var(--fs))", marginTop: 10 }}>
@@ -39,12 +54,9 @@ export default function HoldingsPage({ active, holdings, cashBalances, cashShare
             Live prices: Yahoo Finance (stocks, ETFs), Binance / Bitkub (crypto) and Finnomena (Thai fund NAV).
             Drag column headers to reorder — your layout is remembered.
           </Hint>
+          <CashPart balances={cashBalances} share={cashShare} rates={rates} cv={cv} cashBase={cashBase} onOpenCash={onOpenCash} />
         </div>
-      </section>
-
-      <section>
-        <h2>Cash</h2>
-        <CashPanel balances={cashBalances} share={cashShare} rates={rates} cv={cv} cashBase={cashBase} onOpenCash={onOpenCash} />
+        )}
       </section>
 
       <section>
@@ -128,6 +140,8 @@ function TagsCell({ ticker, tags, onTagsChange }) {
   );
 }
 
+const TABLE_ROWS = 8; // more holdings than this scroll inside the table
+
 function HoldingsTable({ holdings, tags, onTagsChange, active, base, onOpenTicker }) {
   const [order, setOrderState] = useState(() => loadColOrder("holdingsColOrder", DEFAULT_COL_ORDER));
   const setOrder = o => { setOrderState(o); savePref("holdingsColOrder", o); };
@@ -146,41 +160,62 @@ function HoldingsTable({ holdings, tags, onTagsChange, active, base, onOpenTicke
     animate("tbody tr", { opacity: { from: 0, to: 1 }, x: { from: -10, to: 0 }, duration: 420, ease: "outQuart", delay: stagger(35) });
   }, [sig], active);
 
+  // The height of the header and the first rows, measured: it follows the text size and tags that wrap
+  const boxRef = useRef(null);
+  const scrolls = rows.length > TABLE_ROWS;
+  const [maxH, setMaxH] = useState(null);
+  useEffect(() => {
+    if (!scrolls) return;
+    const measure = () => {
+      const h = [...ref.current.rows].slice(0, TABLE_ROWS + 1).reduce((s, r) => s + r.getBoundingClientRect().height, 0);
+      const bar = boxRef.current.offsetHeight - boxRef.current.clientHeight; // a sideways scrollbar, on narrow screens
+      if (h) setMaxH(Math.ceil(h + bar)); // 0 while the page is hidden
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(ref.current);
+    ro.observe(boxRef.current);
+    return () => ro.disconnect();
+  }, [scrolls, sig]);
+
   const clickHeader = k => {
     if (isDragging()) return;
     setSort(s => (s.k === k ? { k, dir: -s.dir } : { k, dir: 1 }));
   };
 
   return (
-    <table id="holdingsTable" ref={ref}>
-      <thead>
-        <tr>
-          {order.map(k => (
-            <th key={k} {...thProps(k)} onClick={() => clickHeader(k)}
-              className={(HOLDING_COLS[k].left ? "left" : "") + (over === k ? " drag-over" : "")}
-              title="Click to sort · drag to reorder">
-              {HOLDING_COLS[k].label}{sort.k === k && (sort.dir === 1 ? <Icon.sortUp /> : <Icon.sortDown />)}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.length ? rows.map(p => (
-          <tr key={p.symbol}>
-            {order.map(k => <HoldingCell key={k} k={k} p={p} tags={tags} onTagsChange={onTagsChange} base={base} onOpenTicker={onOpenTicker} />)}
+    <div ref={boxRef} className={scrolls ? "hold-scroll" : undefined} style={scrolls && maxH ? { maxHeight: maxH } : undefined}
+      tabIndex={scrolls ? 0 : undefined} role={scrolls ? "region" : undefined} aria-label={scrolls ? "Holdings table" : undefined}>
+      <table id="holdingsTable" ref={ref}>
+        <thead>
+          <tr>
+            {order.map(k => (
+              <th key={k} {...thProps(k)} onClick={() => clickHeader(k)}
+                className={(HOLDING_COLS[k].left ? "left" : "") + (over === k ? " drag-over" : "")}
+                title="Click to sort · drag to reorder">
+                {HOLDING_COLS[k].label}{sort.k === k && (sort.dir === 1 ? <Icon.sortUp /> : <Icon.sortDown />)}
+              </th>
+            ))}
           </tr>
-        )) : <tr><td colSpan={order.length} className="empty">No open positions</td></tr>}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {rows.length ? rows.map(p => (
+            <tr key={p.symbol}>
+              {order.map(k => <HoldingCell key={k} k={k} p={p} tags={tags} onTagsChange={onTagsChange} base={base} onOpenTicker={onOpenTicker} />)}
+            </tr>
+          )) : <tr><td colSpan={order.length} className="empty">No open positions</td></tr>}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
 // ---------- Cash: this portfolio's share of the cash wallet (Main: the whole wallet) ----------
-function CashPanel({ balances, share, rates, cv, cashBase, onOpenCash }) {
-  const rows = Object.entries(balances || {}).filter(([, v]) => Math.abs(v) > 0.005);
-  const given = Object.entries(share || {}).map(([c, v]) => `${+(+v).toFixed(2)}% of the ${c}`).join(" · ");
+function CashPart({ balances, share, rates, cv, cashBase, onOpenCash }) {
+  const rows = cashRows(balances), given = shareText(share);
   return (
-    <div className="panel">
+    <div className="hold-cash">
+      <h3>Cash</h3>
       {rows.length ? (
         <div className="cash-chips">
           {rows.map(([c, v]) => (

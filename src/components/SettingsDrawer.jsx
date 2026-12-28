@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { STREAK_THEMES } from "../lib/streakSprites.js";
-import { THEMES, themeById } from "../lib/themes.js";
+import { SPECIALS, THEMES, themeById } from "../lib/themes.js";
 import { themeChanges, TEXT_COLORS, textColor, FONTS, FONT_SCALE, COLORS, LOOKS, MATERIALS, MOVES, IDLE_FX, fontStack, requestFont, skinOf } from "../lib/appearance.js";
+import { SamplePacks } from "./VendingMachine.jsx";
 import { Drawer, InfoTip } from "./common.jsx";
 import { REDUCED_MOTION } from "../hooks/anime.js";
 import { useSelectionPill } from "../hooks/selectionPill.js";
@@ -26,7 +27,10 @@ export default function SettingsDrawer({ onClose, tab, setTab, look, onChange })
         ))}
       </div>
 
-      {tab === "theme" && <ThemePicker value={look.theme} onChange={id => themeChanges(look, id).forEach(([k, v]) => onChange(k, v))} />}
+      {tab === "theme" && <>
+        <ThemePicker value={look.theme} onChange={id => themeChanges(look, id).forEach(([k, v]) => onChange(k, v))} />
+        <SpecialPicker value={look.special} onChange={set("special")} />
+      </>}
       {tab === "colors" && <TextColors look={look} onChange={set("colors")} />}
       {tab === "sidebar" && <>
         <ColorPicker title="Selected portfolio color" name="pf-color" theme={look.theme} value={look.pfColor} onChange={set("pfColor")} />
@@ -74,6 +78,23 @@ function ThemePicker({ value, onChange }) {
         </div>
       </Fragment>)}
       <p className="set-note">Also changes the sidebar highlight and text colors, except the ones you picked yourself.</p>
+    </fieldset>
+  );
+}
+
+/** Extras on top of the theme, whichever it is: off, or one of them. */
+function SpecialPicker({ value, onChange }) {
+  return (
+    <fieldset className="set-sec">
+      <legend>Special</legend>
+      {SPECIALS.filter(s => s.id !== "none").map(s => (
+        <label key={s.id} className={"set-special" + (value === s.id ? " on" : "")}>
+          <input type="checkbox" checked={value === s.id} onChange={e => onChange(e.target.checked ? s.id : "none")} />
+          <span><b>{s.name}</b><small>{s.note}</small></span>
+          <SamplePacks />
+        </label>
+      ))}
+      <p className="set-note">Goes on top of the theme you picked, and keeps its colors.</p>
     </fieldset>
   );
 }

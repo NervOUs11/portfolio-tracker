@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YahooFinance from "yahoo-finance2";
 import { createInsight, getIntraday, getRates, isIntraday } from "./insight.js";
+import { mergePacks } from "./src/lib/vending.js";
 
 const yahooFinance = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 
@@ -592,6 +593,19 @@ app.post("/api/tags", (req, res) => {
   res.json({ ok: true, file: "data/tag.json" });
 });
 
+// ---- Looks of the vending machine's packs in data/pack_custom.json ({ TICKER: { can, label, ink, text, pattern, shape }, … }) — shared by all portfolios ----
+const PACK_FILE = path.join(DATA_DIR, "pack_custom.json");
+const loadPacks = () => readJSON(PACK_FILE, {});
+
+app.get("/api/packs", (req, res) => res.json(loadPacks()));
+
+// Only the tickers sent change; null takes a ticker's look away
+app.post("/api/packs", (req, res) => {
+  const all = mergePacks(loadPacks(), req.body);
+  writeJSON(PACK_FILE, all);
+  res.json(all);
+});
+
 // ---- Watchlist stored in data/watchlist.json ([{ ticker, type }, …]) — shared by all portfolios ----
 const WATCH_FILE = path.join(DATA_DIR, "watchlist.json");
 const WATCH_TYPES = new Set(["stock", "etf", "fund", "crypto"]);
@@ -704,6 +718,7 @@ function collectBackup() {
     wallet: readJSON(WALLET_FILE, null), notes: readJSON(NOTE_FILE, {}), tags: readJSON(TAG_FILE, {}),
     watchlist: readJSON(WATCH_FILE, []), targets: readJSON(TARGET_FILE, {}),
     goals: readJSON(GOAL_FILE, {}), priceTargets: readJSON(PRICE_TARGET_FILE, {}),
+    packs: loadPacks(),
   };
 }
 
@@ -751,6 +766,7 @@ app.post("/api/restore", express.json({ limit: "50mb" }), (req, res) => {
   writeJSON(TARGET_FILE, b.targets && typeof b.targets === "object" ? b.targets : {});
   writeJSON(GOAL_FILE, b.goals && typeof b.goals === "object" ? b.goals : {});
   writeJSON(PRICE_TARGET_FILE, cleanPriceTargets(b.priceTargets));
+  writeJSON(PACK_FILE, mergePacks({}, b.packs));
   res.json({ ok: true, portfolios: ids.length, safetyCopy: `data/backups/before-restore-${stamp}.json` });
 });
 
