@@ -12,13 +12,14 @@ const CASH = CASH_ID, MAX_COINS = 4;
 const iso = d => d.toISOString().slice(0, 10);
 const keyOf = p => p.ticker.toUpperCase(); // in the saved looks
 
-/** `look` is what the user changed on it (lib/vending.js); the rest comes from its type and `colors`. */
-function Pack({ p, colors, look }) {
-  const k = packOf(look?.shape || p.assetType || "stock"), auto = colors.get(p.ticker);
-  const color = look?.can || auto[0], band = look?.label || auto[1], ink = look?.ink || auto[2], pattern = PATTERNS[look?.pattern];
-  const { lines, size } = packLabel(look?.text || p.ticker, k.labelW), clip = "pk" + useId().replace(/[^a-z0-9]/gi, "");
+/** A pack in a 70 × 104 box. `look` is what the user changed on it (lib/vending.js); the rest comes from its type and colors [pack, label, text]. */
+export function PackArt({ type, colors, look, label, ghost }) {
+  const k = packOf(look?.shape || type || "stock"), clip = "pk" + useId().replace(/[^a-z0-9]/gi, "");
+  if (ghost) return <path d={k.shape} fill="none" stroke="#5B6B78" strokeWidth="4" strokeDasharray="10 7" />;
+  const color = look?.can || colors[0], band = look?.label || colors[1], ink = look?.ink || colors[2], pattern = PATTERNS[look?.pattern];
+  const { lines, size } = packLabel(look?.text || label, k.labelW);
   return (
-    <svg className="vm-pack" viewBox="0 0 70 104" aria-hidden="true">
+    <>
       <path d={k.shape} fill={color} />
       {pattern && <><clipPath id={clip}><path d={k.shape} /></clipPath>
         <g clipPath={`url(#${clip})`}><path d={pattern.d} fill="none" stroke={band} strokeWidth={pattern.width} strokeLinecap="round" opacity=".6" /></g></>}
@@ -27,9 +28,12 @@ function Pack({ p, colors, look }) {
       {lines.map((l, i) => (
         <text key={i} x="35" y={k.labelY + size * (0.36 + (i - (lines.length - 1) / 2) * 1.12)} textAnchor="middle" fontSize={size} fill={ink}>{l}</text>
       ))}
-    </svg>
+    </>
   );
 }
+const Pack = ({ p, colors, look }) => (
+  <svg className="vm-pack" viewBox="0 0 70 104" aria-hidden="true"><PackArt type={p.assetType} colors={colors.get(p.ticker)} look={look} label={p.ticker} /></svg>
+);
 
 const SAMPLE = [["AAPL", "stock"], ["VOO", "etf"], ["K-US", "fund"], ["BTC", "crypto"]].map(([ticker, assetType]) => ({ ticker, assetType }));
 const SAMPLE_COLORS = packColors(SAMPLE.map(p => p.ticker));
@@ -127,8 +131,14 @@ function PackEditor({ p, colors, packs, onChange, failed, onDone }) {
       <div role="group" aria-label="Pattern"><span className="vm-edit-name">Pattern</span>
         <div className="chart-range seg-sm">{seg(!look.pattern, "None", () => set({ pattern: null }))}{Object.entries(PATTERNS).map(([k, v]) => seg(look.pattern === k, v.name, () => set({ pattern: k })))}</div>
       </div>
-      <div role="group" aria-label="Shape"><span className="vm-edit-name">Shape</span>
-        <div className="chart-range seg-sm">{SHAPES.map(([k, l]) => seg(shape === k, l, () => set({ shape: k === (p.assetType || "stock") ? null : k })))}</div>
+      <div role="group" aria-label="Shape"><span className="vm-edit-name">Shape: {SHAPES.find(([k]) => k === shape)?.[1]}</span>
+        <div className="vm-shapes">
+          {SHAPES.map(([k, l]) => (
+            <button key={k} type="button" aria-pressed={shape === k} aria-label={l} title={l} onClick={() => set({ shape: k === (p.assetType || "stock") ? null : k })}>
+              <Pack p={p} colors={colors} look={{ ...look, shape: k }} />
+            </button>
+          ))}
+        </div>
       </div>
       {others.length > 0 && (
         <div role="group" aria-label="Your other designs"><span className="vm-edit-name">Your other designs</span>

@@ -181,7 +181,8 @@ Opens a drawer next to the app; every change applies and is saved at once.
   vending machine on the Holdings page, with a switch back to the table: a can is a stock, a bottle an ETF, a carton a Thai
   fund and a slim can crypto, with あったかい (hot) under what is worth more than it cost and つめたい (cold) under what is worth
   less. Pick one for its figures; filter and sort beside the machine, the coins switch the currency, and the change tray (おつり) is
-  your cash. **Customize pack** changes the picked one: text or emoji, colors, pattern and shape, or the design of another
+  your cash. Allocation becomes a fridge of 100 packs, each 1% (with targets: dashed packs are still to buy, those in the
+  door are above target), with a switch back to the chart. **Customize pack** changes the picked one: text or emoji, colors, pattern and shape, or the design of another
   pack you changed; it is saved as you go and used in every portfolio
 - **Colors** — pick your own main text, link, profit, loss, buy / sell / split, asset type and tag colors, each with a
   reset to the theme's color. They also color the matching charts and heatmaps

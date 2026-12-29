@@ -3,7 +3,7 @@ import { holdingValue } from "./portfolio.js";
 
 export const PER_PAGE = 12; // three shelves of four (styles.css)
 
-// One pack per asset type, drawn in a 70 × 104 box; `labelY` is the middle of its label, `labelW` the width for text
+// One pack per asset type and more to choose from in Customize pack, drawn in a 70 × 104 box; `labelY` is the middle of its label, `labelW` the width for text
 export const PACKS = {
   stock: { shape: "M11 12Q11 6 16 5H54Q59 6 59 12V94Q59 101 53 103H17Q11 101 11 94Z", cap: "M16 5Q16 1 21 1H49Q54 1 54 5L58 10H12Z", capColor: "#A4A9B8",
     band: "M11 38H59V74H11Z", shine: "M17 12H23V96H17Z", shade: "M50 10H59V94Q59 101 53 103H50Z", labelY: 56, labelW: 44 },
@@ -13,6 +13,19 @@ export const PACKS = {
     band: "M10 44H60V80H10Z", shine: "M15 28H20V102H15Z", shade: "M50 26H60V103H50Z", labelY: 62, labelW: 46 },
   crypto: { shape: "M17 12Q17 6 21 5H49Q53 6 53 12V95Q53 101 48 103H22Q17 101 17 95Z", cap: "M21 5Q21 1 25 1H45Q49 1 49 5L52 10H18Z", capColor: "#A4A9B8",
     band: "M17 34H53V72H17Z", shine: "M22 12H27V97H22Z", shade: "M45 10H53V95Q53 101 48 103H45Z", labelY: 53, labelW: 33 },
+  short: { shape: "M10 36Q10 30 15 29H55Q60 30 60 36V95Q60 101 54 103H16Q10 101 10 95Z", cap: "M15 29Q15 25 20 25H50Q55 25 55 29L59 34H11Z", capColor: "#A4A9B8",
+    band: "M10 52H60V84H10Z", shine: "M16 36H22V97H16Z", shade: "M51 34H60V95Q60 101 54 103H51Z", labelY: 68, labelW: 46 },
+  milk: { shape: "M22 9H48V24Q48 30 53 36Q58 41 58 48V96Q58 103 52 103H18Q12 103 12 96V48Q12 41 17 36Q22 30 22 24Z", cap: "M20 1H50V10H20Z", capColor: "#D9B23C",
+    band: "M12 50H58V82H12Z", shine: "M18 46H23V98H18Z", shade: "M50 33Q58 41 58 48V96Q58 103 52 103H50Z", labelY: 66, labelW: 42 },
+  ramune: { shape: "M28 10H42V20Q42 24 47 28Q50 31 46 35Q43 38 47 42Q54 47 54 56V96Q54 103 48 103H22Q16 103 16 96V56Q16 47 23 42Q27 38 24 35Q20 31 23 28Q28 24 28 20Z",
+    cap: "M26 1H44V11H26Z", capColor: "#3E8FD8", band: "M16 58H54V88H16Z", shine: "M22 56H27V98H22ZM31 31a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z",
+    shade: "M46 42Q54 47 54 56V96Q54 103 48 103H46Z", labelY: 73, labelW: 36 },
+  cup: { shape: "M12 26H58L52 98Q51 103 46 103H24Q19 103 18 98Z", cap: "M9 18H61V27H9ZM38 18L43 0H48L43.5 18Z", capColor: "#B9BFCD",
+    band: "M13.8 48H56.2L53.5 80H16.5Z", shine: "M19 30H24L27 98H22Z", shade: "M50 27H58L52 98Q51 103 46 103H45Z", labelY: 64, labelW: 36 },
+  box: { shape: "M13 26H57V103H13Z", cap: "M13 26L17 18H57V26ZM42 18V6H54V2H38V18Z", capColor: "#B9BFCD",
+    band: "M13 46H57V80H13Z", shine: "M18 28H23V102H18Z", shade: "M48 26H57V103H48Z", labelY: 63, labelW: 40 },
+  pouch: { shape: "M15 30Q15 24 22 22H48Q55 24 55 30Q51 62 59 98Q59 103 54 103H16Q11 103 11 98Q19 62 15 30Z", cap: "M30 8H40V22H30ZM26 1H44V10H26Z", capColor: "#8E94A6",
+    band: "M16.3 50Q16.5 64 14.3 80H55.7Q53.5 64 53.7 50Z", shine: "M21 26H26Q22 62 21 98H16Q23 62 21 26Z", shade: "M47 22H48Q55 24 55 30Q51 62 59 98Q59 103 54 103H50Q45 62 47 22Z", labelY: 65, labelW: 35 },
 };
 // [pack, label, text on the label]
 export const PACK_COLORS = [
@@ -37,7 +50,8 @@ export function packColors(tickers) {
 export const packOf = type => PACKS[type] || PACKS.stock;
 
 // ---- A pack's own look: { can, label, ink: "#RRGGBB", text, pattern, shape }, all optional; what is missing stays as the machine makes it ----
-export const SHAPES = [["stock", "Can"], ["crypto", "Slim can"], ["etf", "Bottle"], ["fund", "Carton"]];
+export const SHAPES = [["stock", "Can"], ["crypto", "Slim can"], ["etf", "Bottle"], ["fund", "Carton"],
+  ["short", "Short can"], ["milk", "Milk bottle"], ["ramune", "Ramune"], ["cup", "Cup"], ["box", "Juice box"], ["pouch", "Pouch"]];
 /** Drawn on the pack in the label's colour, as one stroke. */
 export const PATTERNS = {
   stripes: { name: "Stripes", width: 6, d: Array.from({ length: 11 }, (_, i) => `M${i * 16 - 104} 104l104 -104`).join("") },
@@ -110,4 +124,30 @@ export function stock(holdings, type, sort) {
 export function machinePage(list, page) {
   const pages = Math.max(1, Math.ceil(list.length / PER_PAGE)), at = Math.min(Math.max(0, page), pages - 1);
   return { slots: Array.from({ length: PER_PAGE }, (_, i) => list[at * PER_PAGE + i] || null), page: at, pages };
+}
+
+// ---- The fridge (components/Fridge.jsx): shares as whole packs ----
+/** Percentages as whole numbers that add up to their rounded sum: the largest remainders are rounded up. */
+export function wholeShares(pcts) {
+  const out = pcts.map(Math.floor), sum = Math.round(pcts.reduce((a, b) => a + b, 0));
+  const order = pcts.map((p, i) => [p - out[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (let left = sum - out.reduce((a, b) => a + b, 0), k = 0; left > 0 && k < order.length; left--, k++) out[order[k][1]]++;
+  return out;
+}
+
+/**
+ * What is in the fridge, 1 pack = 1%. slices: [{ name, pct }]. Without targets everything is on the shelves; with them the
+ * shelves hold the targets (ghost: still to buy) and the door what is above its target or has none.
+ */
+export function fridgeStock(slices, targets) {
+  const have = new Map(), n = wholeShares(slices.map(s => s.pct));
+  slices.forEach((s, i) => have.set(s.name, n[i]));
+  const wanted = Object.entries(targets || {}).filter(([, v]) => v > 0);
+  if (!wanted.length) return { shelf: slices.flatMap((s, i) => Array.from({ length: n[i] }, () => ({ name: s.name, ghost: false }))), door: [] };
+  const places = wholeShares(wanted.map(([, v]) => v)), want = new Map(wanted.map(([k], i) => [k, places[i]]));
+  const names = [...new Set([...have.keys(), ...want.keys()])];
+  return {
+    shelf: names.flatMap(k => Array.from({ length: want.get(k) || 0 }, (_, i) => ({ name: k, ghost: i >= (have.get(k) || 0) }))).slice(0, 100),
+    door: names.flatMap(k => Array(Math.max(0, (have.get(k) || 0) - (want.get(k) || 0))).fill(k)),
+  };
 }

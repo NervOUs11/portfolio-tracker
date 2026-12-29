@@ -7,6 +7,7 @@ import { REBALANCE_MODES, useRebalanceMode } from "../lib/rebalanceMode.js";
 import { useAnime } from "../hooks/anime.js";
 import { CountUp, Icon } from "./common.jsx";
 import PieSlices, { TargetRing } from "./PieRing.jsx";
+import Fridge from "./Fridge.jsx";
 import { useChartStyle } from "../lib/chartStyle.js";
 
 const DRIFT_WARN = 5; // percentage points off target before a row is flagged
@@ -21,9 +22,10 @@ const DRIFT_WARN = 5; // percentage points off target before a row is flagged
  * targets:   { name: % } target allocation (optional) — adds a thin outer ring and a drift column
  * onSaveTargets: targets => Promise — when given, the legend gets a "Set targets" editor
  * cashName:  the row that is cash, for the "reach the targets by" plan under the legend
+ * packOf:    name → its pack; when given, a fridge of packs (Fridge.jsx) takes the place of the ring, in the same space
  * Slices sweep in clockwise and the total counts up (anime.js) whenever the data changes while visible.
  */
-export default function Donut({ id, items, colorOf, active, hidden, onToggle, onShowAll, targets, onSaveTargets, cashName = "CASH",
+export default function Donut({ id, items, colorOf, active, hidden, onToggle, onShowAll, targets, onSaveTargets, cashName = "CASH", packOf,
   emptyText = "No data", format = v => "$" + fmtUSD(v) }) {
   const off = hidden || new Set();
   const all = items.slice().sort((a, b) => (off.has(a.name) - off.has(b.name)) || ((b.value || 0) - (a.value || 0)));
@@ -117,11 +119,16 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
   const sig = slices.map(s => s.name + ":" + s.pct.toFixed(3)).join("|");
   useAnime(ref, () => {
     // Pixel slices appear one after the other; the rings' slices sweep in
+    if (packOf) {
+      animate(".fr-pack", { opacity: { from: 0 }, duration: 250, ease: "outQuad", delay: stagger(7) });
+      animate(".dl-row", { opacity: { from: 0, to: 1 }, y: { from: 6, to: 0 }, duration: 380, delay: stagger(25, { start: 150 }) });
+      return;
+    }
     if (styleId === "pixel") animate(".slice", { opacity: { from: 0 }, duration: 300, ease: "outQuad", delay: stagger(70) });
     else animate(".slice", { strokeDasharray: { from: "0 100" }, duration: 700, ease: "outCubic", delay: stagger(90) });
     animate(".donut-svg", { rotate: { from: -40, to: 0 }, scale: { from: 0.9, to: 1 }, duration: 900, ease: "outQuart" });
     animate(".dl-row", { opacity: { from: 0, to: 1 }, y: { from: 6, to: 0 }, duration: 380, delay: stagger(25, { start: 150 }) });
-  }, [sig, styleId], active && total > 0);
+  }, [sig, styleId, !!packOf], active && total > 0);
 
   if (!items.length) return <div className="empty">{emptyText}</div>;
   const canToggle = !!onToggle && !edit;
@@ -143,7 +150,8 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
           {!edit && onSaveTargets && <button type="button" className="dl-reset" onClick={startEdit}>{hasTargets ? "Edit targets" : "Set targets"}</button>}
         </span>
       </div>
-      <div className="donut-center">
+      {packOf && total > 0 ? <Fridge id={id} slices={slices} targets={hasTargets ? Object.fromEntries(tRing.map(t => [t.name, t.pct])) : null}
+        packOf={packOf} hi={hi} onHover={setHi} total={total} format={format} /> : <div className="donut-center">
         <svg id={id} className="donut-svg" width="240" height="240" viewBox="0 0 42 42" onMouseLeave={() => setHi(null)}>
           <TargetRing styleId={styleId} items={tRing} />
           {total > 0 && <PieSlices styleId={styleId} slices={slices} hi={hi} onHover={setHi} />}
@@ -158,8 +166,8 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
             </>
           ) : <text x="21" y="22" textAnchor="middle" className="donut-total-lbl">Nothing selected</text>}
         </svg>
-      </div>
-      {hasTargets && !edit && <div className="dl-ring-key">Inner ring: now · thin outer ring: target</div>}
+      </div>}
+      {hasTargets && !edit && <div className="dl-ring-key">{packOf ? "Dashed: to buy · door or drawer: above target" : "Inner ring: now · thin outer ring: target"}</div>}
       <div className={"dl-grid" + (hasTargets || edit ? " has-tgt" : "")} onMouseLeave={() => setHi(null)}>
         {all.map(p => {
           const isOff = off.has(p.name);
@@ -174,7 +182,7 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
               title={canToggle ? (isOff ? "Show " : "Hide ") + p.name : undefined}
               onMouseEnter={() => setHi(isOff ? null : p.name)}
               onClick={canToggle ? () => { onToggle(p.name); setHi(null); } : undefined}>
-              <span className="swatch" style={{ background: colorOf(p.name) }} />
+              <span className="swatch" style={{ background: packOf ? packOf(p.name).look?.can || packOf(p.name).colors[0] : colorOf(p.name), boxShadow: packOf && "0 0 0 1px rgba(var(--ink),.3)" }} />
               <span className="dl-name">{p.name}</span>
               <span className="dl-val">{!isOff && p.value != null ? format(p.value) : "–"}</span>
               <span className="dl-pct">{s ? s.pct.toFixed(1) + "%" : "–"}</span>

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanPack, mergePacks, packColors, packLabel, returnPct, machinePage, stock } from "../src/lib/vending.js";
+import { fridgeStock, wholeShares, cleanPack, PACKS, SHAPES, mergePacks, packColors, packLabel, returnPct, machinePage, stock } from "../src/lib/vending.js";
 import { cashRows, shareText } from "../src/lib/wallet.js";
 
 const h = (ticker, assetType, cost, curValue) =>
@@ -75,4 +75,26 @@ test("packs: saving one ticker leaves the others, null takes one away", () => {
 test("packs: emoji on a label are never cut", () => {
   assert.deepEqual(packLabel("👨‍👩‍👧‍👦", 44).lines, ["👨‍👩‍👧‍👦"]);
   assert.ok(packLabel("🍎", 44).size > packLabel("AAPL", 44).size);
+});
+
+test("packs: every shape is offered once and can be saved", () => {
+  assert.deepEqual(SHAPES.map(([k]) => k).sort(), Object.keys(PACKS).sort());
+  for (const [k] of SHAPES) assert.deepEqual(cleanPack({ shape: k }), { shape: k });
+});
+
+test("fridge: shares become 100 whole packs", () => {
+  assert.deepEqual(wholeShares([33.4, 33.3, 33.3]), [34, 33, 33]);
+  assert.equal(wholeShares([93.1, ...Array(14).fill(6.9 / 14)]).reduce((a, b) => a + b), 100);
+  const { shelf, door } = fridgeStock([{ name: "A", pct: 60 }, { name: "B", pct: 40 }], null);
+  assert.equal(shelf.length, 100);
+  assert.equal(shelf.filter(s => s.name === "A" && !s.ghost).length, 60);
+  assert.deepEqual(door, []);
+});
+
+test("fridge: with targets the shelves hold the targets and the door the rest", () => {
+  const { shelf, door } = fridgeStock([{ name: "A", pct: 60 }, { name: "B", pct: 30 }, { name: "C", pct: 10 }], { A: 50, B: 45, D: 5 });
+  const n = (k, ghost) => shelf.filter(s => s.name === k && s.ghost === ghost).length;
+  assert.equal(shelf.length, 100);
+  assert.deepEqual([n("A", false), n("B", false), n("B", true), n("D", true)], [50, 30, 15, 5]);
+  assert.equal(door.join(""), "A".repeat(10) + "C".repeat(10));
 });

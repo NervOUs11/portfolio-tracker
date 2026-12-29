@@ -1111,6 +1111,12 @@ table tfoot td { border-top: 1px solid var(--border); padding-top: 10px; }
 .dl-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .dl-warn { color: var(--amber); }
 .donut-b .donut-svg .tring { opacity: .75; }
+/* The fridge has the height of the ring it stands in for */
+.fridge { height: 240px; display: flex; justify-content: center; }
+.fridge-svg { width: 100%; max-width: 840px; height: 240px; font-family: var(--font); }
+.fridge-svg symbol text { font-family: "Dela Gothic One", var(--font); }
+.fridge-svg g { transition: opacity .15s; }
+.fridge-svg .dim { opacity: .22; }
 .dl-ring-key { text-align: center; font-size: calc(11.5px * var(--fs)); color: var(--faint); margin-top: -6px; }
 .dl-grid.has-tgt { columns: 300px; }
 .dl-grid.has-tgt .dl-row { grid-template-columns: 9px minmax(0, 1fr) auto 48px 86px; }
@@ -1744,6 +1750,12 @@ table tfoot td { border-top: 1px solid var(--border); padding-top: 10px; }
 .vm-edit-colors { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 11px; font-size: calc(13px * var(--fs)); }
 .vm-edit-colors label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
 .vm-edit-colors input { width: 34px; height: 28px; padding: 0; border: none; background: none; cursor: pointer; }
+.vm-shapes { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; }
+.vm-shapes button { min-width: 0; padding: 4px 0; border: 2px solid transparent; border-radius: 9px; background: none; cursor: pointer; }
+.vm-shapes button:hover { background: var(--fill); }
+.vm-shapes button[aria-pressed="true"] { border-color: var(--accent); background: var(--fill); }
+.vm-shapes .vm-pack { height: 46px; }
+@container vm (max-width: 480px) { .vm-shapes { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .vm-edit-others { display: flex; gap: 4px; overflow-x: auto; }
 .vm-edit-others button { flex: none; padding: 5px 3px; border: none; border-radius: 8px; background: none; cursor: pointer; }
 .vm-edit-others button:hover { background: var(--fill); }
