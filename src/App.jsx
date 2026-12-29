@@ -14,6 +14,7 @@ import ImportReview from "./components/ImportReview.jsx";
 import { reviewSymbols, buildImportReview, applyImportChoices, mergeImport } from "./lib/importReview.js";
 import { convertSplitPairs, checkSplitsWithYahoo, fillSplitRatios } from "./lib/splits.js";
 import ActivityPage from "./pages/ActivityPage.jsx";
+import { mergePacks } from "./lib/vending.js";
 import HoldingsPage from "./pages/HoldingsPage.jsx";
 import PerformancePage from "./pages/PerformancePage.jsx";
 import RiskPage from "./pages/RiskPage.jsx";
@@ -67,6 +68,8 @@ export default function App() {
   const [fxSeries, setFxSeries] = useState([]);               // THB=X daily history
   const [notes, setNotes] = useState({});
   const [tags, setTags] = useState({});
+  const [packs, setPacks] = useState({});     // looks of the vending machine's packs, per ticker
+  const [packsFailed, setPacksFailed] = useState(false);
   const [targets, setTargets] = useState({}); // target allocation per portfolio id
   const [goals, setGoals] = useState({});     // goals per portfolio id
   const [backupOpen, setBackupOpen] = useState(false);
@@ -137,6 +140,7 @@ export default function App() {
     fetchFx();
     api.fetchFxHistory(FX_FROM).then(setFxSeries);
     api.loadNotes().then(n => setNotes(n || {}));
+    api.loadPacks().then(p => setPacks(p || {}));
     api.loadTags().then(t => setTags(t || {}));
     api.loadTargets().then(t => setTargets(t || {}));
     api.loadGoals().then(g => setGoals(g || {}));
@@ -291,6 +295,19 @@ export default function App() {
   const refresh = () => { api.expireQuotes(); setRefreshKey(k => k + 1); fetchFx(); };
 
   const updateTags = useCallback(next => { setTags(next); api.saveTags(next); }, []);
+  // Saved a moment after the last change: a color picker sends many. What could not be saved goes with the next one
+  const packQueue = useRef({ changes: {}, timer: 0 });
+  const updatePacks = useCallback(changes => {
+    const q = packQueue.current;
+    setPacks(p => mergePacks(p, changes));
+    Object.assign(q.changes, changes);
+    clearTimeout(q.timer);
+    q.timer = setTimeout(() => {
+      const sent = q.changes;
+      q.changes = {};
+      api.savePacks(sent).then(() => setPacksFailed(false), () => { q.changes = { ...sent, ...q.changes }; setPacksFailed(true); });
+    }, 300);
+  }, []);
   const saveGoals = useCallback(next => {
     setGoals(g => ({ ...g, [activeId]: next }));
     api.saveGoals(activeId, next).catch(() => {});
@@ -468,7 +485,7 @@ export default function App() {
                   portfolios={isAll ? portfolios : null} />
               </div>
               <div className={"tab-page" + (tab === "tab-holdings" ? " active" : "")} ref={el => (pageRefs.current["tab-holdings"] = el)}>
-                <HoldingsPage active={tab === "tab-holdings"} holdings={holdings}
+                <HoldingsPage active={tab === "tab-holdings"} holdings={holdings} special={look.special} onBase={setBase} packs={packs} onPacks={updatePacks} packsFailed={packsFailed}
                   cashBalances={cashBalances} cashShare={cashShare} rates={rates} onOpenCash={() => setActiveId(CASH_ID)} cv={cv} cashBase={cashBase} tags={tags} realized={realized} onOpenTicker={openTicker} onTagsChange={updateTags}
                   targets={targets[activeId] || {}} onSaveTargets={async (kind, t) => setTargets(await api.saveTargets(activeId, kind, t))} />
               </div>

@@ -31,3 +31,10 @@ export const THEMES = [
     colors: textSet({ text: "#2B1420", link: "#6A48F0", gain: "#196E48", loss: "#B92222", split: "#8F5000", tag: "#6240E4", stock: "#2B5CC0", fund: "#A32FA0" }) },
 ];
 export const themeById = id => THEMES.find(t => t.id === id) || THEMES[0];
+
+/** Extras that go on top of any theme, one at a time. jihanki: the vending machine on the Holdings page; poker: the card table there. */
+export const SPECIALS = [
+  { id: "none" },
+  { id: "jihanki", name: "Jihanki 自販株", note: "Your holdings in a Japanese vending machine, with your cash in the change tray" },
+  { id: "poker", name: "Poker", note: "Your holdings as cards on a poker table, in eight card styles, with your cash as chips" },
+];

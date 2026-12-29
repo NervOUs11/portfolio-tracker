@@ -55,3 +55,8 @@ export function scaleBalances(balances, share) {
   for (const [c, v] of Object.entries(balances || {})) out[c] = (+v || 0) * (+share?.[c] || 0) / 100;
   return out;
 }
+
+/** The currencies with a balance → [[code, amount]]. */
+export const cashRows = balances => Object.entries(balances || {}).filter(([, v]) => Math.abs(v) > 0.005);
+/** A portfolio's share of the wallet in words: "50% of the THB · 20% of the USD". */
+export const shareText = share => Object.entries(share || {}).map(([c, v]) => `${+(+v).toFixed(2)}% of the ${c}`).join(" · ");

@@ -2,7 +2,7 @@
 import { loadPref, savePref } from "./portfolio.js";
 import { STREAK_THEMES } from "./streakSprites.js";
 import { CHART_STYLES } from "./chartStyle.js";
-import { THEMES, themeById } from "./themes.js";
+import { SPECIALS, THEMES, themeById } from "./themes.js";
 
 // ---------- Text colours: from the theme (lib/themes.js), or picked one by one in Settings ----------
 // css: the variable the stylesheet reads
@@ -142,6 +142,7 @@ const color = def => v => (/^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : def);
 // choice → [localStorage key, stored value → valid value]
 const CHOICES = {
   theme: ["theme", oneOf(THEMES)],
+  special: ["specialTheme", oneOf(SPECIALS)],
   // only the text colours the user picked: { gain: "#…" }; the others follow the theme
   colors: ["textColors", v => Object.fromEntries(TEXT_COLORS.map(({ id }) => [id, color(null)(v?.[id])]).filter(([, hex]) => hex))],
   pfColor: ["portfolioColor", color("#30D158")],

@@ -108,7 +108,7 @@ It has a page for each subject, chosen in the sidebar:
 - **Holdings table** — price with day change, shares, current value, avg invested/share,
   invested, unrealized P/L ($ and %), and an editable **Tags** column. Click headers to
   sort, drag to reorder (remembered).
-- **Cash** — the portfolio's share of the cash wallet, per currency and in total (Main: the whole
+- **Cash** — under the holdings: the portfolio's share of the cash wallet, per currency and in total (Main: the whole
   wallet); edited on the Cash page
 - **Allocation** — one card that turns like a cube between four views: **Invested**, **Current value**,
   **Asset type** (Stock / ETF / Thai fund / Crypto / Cash) and **Tags**. A large donut with the total in
@@ -177,6 +177,18 @@ Opens a drawer next to the app; every change applies and is saved at once.
 - **Theme** — seven dark (Default, Crimson, Copper, Indigo, Lagoon, Nebula, Velvet) and four light (Lilac, Matcha,
   Sand, Sorbet). The text, profit / loss, tag and sidebar
   highlight colors change with it, except the ones you picked yourself
+- **Special** — extras on top of any theme (Velvet + Jihanki, say). **Jihanki 自販株** shows your holdings in a Japanese
+  vending machine on the Holdings page, with a switch back to the table: a can is a stock, a bottle an ETF, a carton a Thai
+  fund and a slim can crypto, with あったかい (hot) under what is worth more than it cost and つめたい (cold) under what is worth
+  less. Pick one for its figures; filter and sort beside the machine, the coins switch the currency, and the change tray (おつり) is
+  your cash. Allocation becomes a fridge of 100 packs, each 1% (with targets: dashed packs are still to buy, those in the
+  door are above target), with a switch back to the chart. **Customize pack** changes the picked one: text or emoji, colors, pattern and shape, or the design of another
+  pack you changed; it is saved as you go and used in every portfolio.
+  **Poker** lays your holdings out as cards on a poker table instead (one extra at a time): ♠ is a stock, ♥ an ETF, ♦ crypto and
+  ♣ a Thai fund, and the largest holding of each is its ace, the next its king and so on (jokers after the two). Pick a card for
+  its figures; the chips switch the currency and hold your cash. **Card art** under the table has eight styles: Gold deco,
+  Classic, Woodblock, Khon, Bull and bear, Bauhaus, Celestial and Pixel. Allocation becomes a dealer's tray of 100 chips, each 1%
+  (with targets: a line marks the target and dashed chips are still to buy), with a switch back to the chart
 - **Colors** — pick your own main text, link, profit, loss, buy / sell / split, asset type and tag colors, each with a
   reset to the theme's color. They also color the matching charts and heatmaps
 - **Sidebar** — for the selected portfolio and the selected menu item separately: a color (eight presets, the theme's own two, or
@@ -208,6 +220,7 @@ Opens a drawer next to the app; every change applies and is saved at once.
 - Cash wallet (balances + each portfolio's share of each currency; older files with one share for all currencies still load) → `data/cash_wallet.json`. On first start it is
   built from the portfolios' old `cash.json` files (added up, shares per currency); those files are left as they were
 - Notes → `data/note.json` · Tags → `data/tag.json` · Watchlist → `data/watchlist.json` (shared by all portfolios, keyed by ticker)
+- Changed vending machine packs → `data/pack_custom.json` (same)
 - Allocation targets → `data/targets.json` (`{ <portfolio id>: { ticker, type, tag } }`)
 - Historical price series (incl. `THB=X` and fund NAVs) → cached in `data/history_cache/` for 12 hours
 - Company data of the Insight mode → cached in `data/insight_cache/`
@@ -350,6 +363,7 @@ portfolio-tracker/
 │   ├── note.json
 │   ├── watchlist.json
 │   ├── tag.json
+│   ├── pack_custom.json
 │   ├── targets.json
 │   ├── backups/                 # safety copies written before a restore
 │   ├── fund-list.json
@@ -377,6 +391,7 @@ The Express server ([server.js](server.js)) exposes:
 | `GET` / `POST /api/watchlist` | Load / save watched tickers (`data/watchlist.json`, `[{ ticker, type }]`). |
 | `GET` / `POST /api/price-targets` | Load / save buy and sell prices (`data/price_targets.json`, `{ <quote symbol>: { buy, sell } }`). |
 | `GET` / `POST /api/tags` | Load / save per-ticker tags (`data/tag.json`, `{ TICKER: "tag1, tag2" }`). |
+| `GET` / `POST /api/packs` | Load / change looks of vending machine packs (`data/pack_custom.json`, `{ TICKER: { can, label, ink, text, pattern, shape } }`; only the tickers sent change, `null` removes one). |
 | `GET` / `POST /api/targets` | Load all allocation targets / save one set (`{ pid, kind: "ticker" \| "type" \| "tag", targets: { name: % } }`). |
 | `GET /api/backup` | Everything entered, as one backup object (portfolios, transactions, wallet, notes, tags, watchlist, targets). |
 | `POST /api/restore` | Replace all data with a backup object (ids validated; a copy of the current data goes to `data/backups/` first). |
@@ -434,6 +449,12 @@ systemBlue accent, green/red P&L). Each theme is a `[data-theme="…"]` block of
 [anime.js v4](https://animejs.com) through `useAnime()` in
 [src/hooks/anime.js](src/hooks/anime.js), which wraps `createScope` so every animation
 is cleaned up when a component re-renders or unmounts.
+
+Extras that go on top of a theme are in `SPECIALS` in the same file. Jihanki offers [VendingMachine.jsx](src/components/VendingMachine.jsx) in place of the table on the Holdings page; what is on its
+shelves is worked out in [src/lib/vending.js](src/lib/vending.js). Poker offers [PokerTable.jsx](src/components/PokerTable.jsx);
+which holding is which card is in [src/lib/poker.js](src/lib/poker.js), and the card styles are `CARD_STYLES` in
+[src/lib/cardArt.js](src/lib/cardArt.js). Its chip tray is [ChipTray.jsx](src/components/ChipTray.jsx), counted in
+[src/lib/chipTray.js](src/lib/chipTray.js) and drawn in the rows of [Donut.jsx](src/components/Donut.jsx).
 
 ## Privacy
 
