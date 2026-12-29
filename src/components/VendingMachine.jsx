@@ -161,8 +161,8 @@ function PackEditor({ p, colors, packs, onChange, failed, onDone }) {
   );
 }
 
-/** The cash, picked from the change tray. */
-function PickedCash({ cash, cv, total }) {
+/** The cash, picked from the change tray (or the chips on the poker table). */
+export function PickedCash({ cash, cv, total }) {
   const rows = cashRows(cash.balances), given = shareText(cash.share), all = total + cash.total;
   return (
     <div className="vm-picked">

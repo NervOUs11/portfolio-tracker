@@ -8,6 +8,8 @@ import { useAnime } from "../hooks/anime.js";
 import { CountUp, Icon } from "./common.jsx";
 import PieSlices, { TargetRing } from "./PieRing.jsx";
 import Fridge from "./Fridge.jsx";
+import { ChipRail, TrayHead, TrayPicture } from "./ChipTray.jsx";
+import { CASH_CHIP, chipRails } from "../lib/chipTray.js";
 import { useChartStyle } from "../lib/chartStyle.js";
 
 const DRIFT_WARN = 5; // percentage points off target before a row is flagged
@@ -23,9 +25,10 @@ const DRIFT_WARN = 5; // percentage points off target before a row is flagged
  * onSaveTargets: targets => Promise — when given, the legend gets a "Set targets" editor
  * cashName:  the row that is cash, for the "reach the targets by" plan under the legend
  * packOf:    name → its pack; when given, a fridge of packs (Fridge.jsx) takes the place of the ring, in the same space
+ * tray:      true → no ring: the legend itself is a dealer's chip tray (ChipTray.jsx), a rail of chips in every row
  * Slices sweep in clockwise and the total counts up (anime.js) whenever the data changes while visible.
  */
-export default function Donut({ id, items, colorOf, active, hidden, onToggle, onShowAll, targets, onSaveTargets, cashName = "CASH", packOf,
+export default function Donut({ id, items, colorOf, active, hidden, onToggle, onShowAll, targets, onSaveTargets, cashName = "CASH", packOf, tray,
   emptyText = "No data", format = v => "$" + fmtUSD(v) }) {
   const off = hidden || new Set();
   const all = items.slice().sort((a, b) => (off.has(a.name) - off.has(b.name)) || ((b.value || 0) - (a.value || 0)));
@@ -115,10 +118,18 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
     : mode === "sell" ? (plan.totSell > 0.005 ? `Sells ${format(plan.totSell)} of what is above target · the money stays as cash` : "Nothing is above its target")
     : plan.totSell + plan.totBuy > 0.005 ? `Sells ${format(plan.totSell)} and buys ${format(plan.totBuy)} · no new money needed` : "Everything is on target";
 
+  // The tray: chips by share, and the target of every row that has one
+  const railSet = tray ? chipRails(slices, hasTargets ? Object.fromEntries(tRing.map(t => [t.name, t.pct])) : null) : null;
+  const chipColor = name => (name === cashName ? CASH_CHIP : colorOf(name));
+
   const ref = useRef(null);
   const sig = slices.map(s => s.name + ":" + s.pct.toFixed(3)).join("|");
   useAnime(ref, () => {
     // Pixel slices appear one after the other; the rings' slices sweep in
+    if (tray) {
+      animate(".tray-rail svg", { opacity: { from: 0 }, x: { from: -14, to: 0 }, duration: 420, ease: "outCubic", delay: stagger(30) });
+      return;
+    }
     if (packOf) {
       animate(".fr-pack", { opacity: { from: 0 }, duration: 250, ease: "outQuad", delay: stagger(7) });
       animate(".dl-row", { opacity: { from: 0, to: 1 }, y: { from: 6, to: 0 }, duration: 380, delay: stagger(25, { start: 150 }) });
@@ -128,7 +139,7 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
     else animate(".slice", { strokeDasharray: { from: "0 100" }, duration: 700, ease: "outCubic", delay: stagger(90) });
     animate(".donut-svg", { rotate: { from: -40, to: 0 }, scale: { from: 0.9, to: 1 }, duration: 900, ease: "outQuart" });
     animate(".dl-row", { opacity: { from: 0, to: 1 }, y: { from: 6, to: 0 }, duration: 380, delay: stagger(25, { start: 150 }) });
-  }, [sig, styleId, !!packOf], active && total > 0);
+  }, [sig, styleId, !!packOf, !!tray], active && total > 0);
 
   if (!items.length) return <div className="empty">{emptyText}</div>;
   const canToggle = !!onToggle && !edit;
@@ -137,6 +148,47 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
     return tgt[name] > 0 ? (s ? s.pct : 0) - tgt[name] : null;
   };
   const worst = hasTargets ? Math.max(...all.map(p => Math.abs(driftOf(p.name) ?? 0))) : 0;
+
+  const grid = (
+    <div className={"dl-grid" + (hasTargets || edit ? " has-tgt" : "") + (edit ? " editing" : "")} onMouseLeave={() => setHi(null)}>
+      {all.map(p => {
+        const isOff = off.has(p.name);
+        const s = slices.find(x => x.name === p.name);
+        const d = driftOf(p.name);
+        const t = tradeOf(plan?.rows.find(r => r.name === p.name));
+        const Tag = canToggle ? "button" : "div";
+        return (
+          <Tag key={p.name} type={canToggle ? "button" : undefined}
+            className={"dl-row" + (isOff ? " off" : "") + (hi === p.name ? " hi" : "") + (canToggle ? " clickable" : "")}
+            aria-pressed={canToggle ? !isOff : undefined}
+            title={canToggle ? (isOff ? "Show " : "Hide ") + p.name : undefined}
+            onMouseEnter={() => setHi(isOff ? null : p.name)}
+            onClick={canToggle ? () => { onToggle(p.name); setHi(null); } : undefined}>
+            <span className="swatch" style={{ background: packOf ? packOf(p.name).look?.can || packOf(p.name).colors[0] : colorOf(p.name), boxShadow: packOf && "0 0 0 1px rgba(var(--ink),.3)" }} />
+            <span className="dl-name">{p.name}</span>
+            <span className="dl-val">{!isOff && p.value != null ? format(p.value) : "–"}</span>
+            {tray && <ChipRail rail={railSet.rails.get(p.name)} room={railSet.room} color={chipColor(p.name)} held={!!s} />}
+            <span className="dl-pct">{s ? s.pct.toFixed(1) + "%" : "–"}</span>
+            {edit ? (
+              <span className="dl-tin">
+                {auto && <button type="button" className={"dl-lock" + (locked.includes(p.name) ? " on" : "")} aria-pressed={locked.includes(p.name)}
+                  aria-label={`Lock ${p.name}`} title={locked.includes(p.name) ? "Locked: keeps its % · click to let it adjust" : "Adjusts with the rest · click to lock"}
+                  onClick={() => toggleLock(p.name)}>{locked.includes(p.name) ? <Icon.lock /> : <Icon.unlock />}</button>}
+                <input type="number" min="0" max="100" step="0.1" inputMode="decimal" placeholder="–" aria-label={`Target % for ${p.name}`}
+                  value={edit[p.name] ?? ""} onChange={e => typeIn(p.name, e.target.value)} />%
+              </span>
+            ) : (hasTargets || null) && (
+              <span className={"dl-tgt" + (d != null && Math.abs(d) >= DRIFT_WARN ? " dl-warn" : "")}
+                title={d == null ? "No target" : `Target ${tgt[p.name]}% · ${Math.abs(d) < 0.05 ? "on target" : `${d > 0 ? "over" : "under"} by ${Math.abs(d).toFixed(1)}pp`}`}>
+                {d == null ? "" : <>{tgt[p.name]}% <em>{Math.abs(d) < 0.05 ? "0.0" : (d > 0 ? "+" : "") + d.toFixed(1)}</em></>}
+              </span>
+            )}
+            {t && <span className={"dl-trade " + t.cls}>{t.text}</span>}
+          </Tag>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div className="donut-b" ref={ref}>
@@ -150,7 +202,7 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
           {!edit && onSaveTargets && <button type="button" className="dl-reset" onClick={startEdit}>{hasTargets ? "Edit targets" : "Set targets"}</button>}
         </span>
       </div>
-      {packOf && total > 0 ? <Fridge id={id} slices={slices} targets={hasTargets ? Object.fromEntries(tRing.map(t => [t.name, t.pct])) : null}
+      {tray ? null : packOf && total > 0 ? <Fridge id={id} slices={slices} targets={hasTargets ? Object.fromEntries(tRing.map(t => [t.name, t.pct])) : null}
         packOf={packOf} hi={hi} onHover={setHi} total={total} format={format} /> : <div className="donut-center">
         <svg id={id} className="donut-svg" width="240" height="240" viewBox="0 0 42 42" onMouseLeave={() => setHi(null)}>
           <TargetRing styleId={styleId} items={tRing} />
@@ -167,44 +219,15 @@ export default function Donut({ id, items, colorOf, active, hidden, onToggle, on
           ) : <text x="21" y="22" textAnchor="middle" className="donut-total-lbl">Nothing selected</text>}
         </svg>
       </div>}
-      {hasTargets && !edit && <div className="dl-ring-key">{packOf ? "Dashed: to buy · door or drawer: above target" : "Inner ring: now · thin outer ring: target"}</div>}
-      <div className={"dl-grid" + (hasTargets || edit ? " has-tgt" : "")} onMouseLeave={() => setHi(null)}>
-        {all.map(p => {
-          const isOff = off.has(p.name);
-          const s = slices.find(x => x.name === p.name);
-          const d = driftOf(p.name);
-          const t = tradeOf(plan?.rows.find(r => r.name === p.name));
-          const Tag = canToggle ? "button" : "div";
-          return (
-            <Tag key={p.name} type={canToggle ? "button" : undefined}
-              className={"dl-row" + (isOff ? " off" : "") + (hi === p.name ? " hi" : "") + (canToggle ? " clickable" : "")}
-              aria-pressed={canToggle ? !isOff : undefined}
-              title={canToggle ? (isOff ? "Show " : "Hide ") + p.name : undefined}
-              onMouseEnter={() => setHi(isOff ? null : p.name)}
-              onClick={canToggle ? () => { onToggle(p.name); setHi(null); } : undefined}>
-              <span className="swatch" style={{ background: packOf ? packOf(p.name).look?.can || packOf(p.name).colors[0] : colorOf(p.name), boxShadow: packOf && "0 0 0 1px rgba(var(--ink),.3)" }} />
-              <span className="dl-name">{p.name}</span>
-              <span className="dl-val">{!isOff && p.value != null ? format(p.value) : "–"}</span>
-              <span className="dl-pct">{s ? s.pct.toFixed(1) + "%" : "–"}</span>
-              {edit ? (
-                <span className="dl-tin">
-                  {auto && <button type="button" className={"dl-lock" + (locked.includes(p.name) ? " on" : "")} aria-pressed={locked.includes(p.name)}
-                    aria-label={`Lock ${p.name}`} title={locked.includes(p.name) ? "Locked: keeps its % · click to let it adjust" : "Adjusts with the rest · click to lock"}
-                    onClick={() => toggleLock(p.name)}>{locked.includes(p.name) ? <Icon.lock /> : <Icon.unlock />}</button>}
-                  <input type="number" min="0" max="100" step="0.1" inputMode="decimal" placeholder="–" aria-label={`Target % for ${p.name}`}
-                    value={edit[p.name] ?? ""} onChange={e => typeIn(p.name, e.target.value)} />%
-                </span>
-              ) : (hasTargets || null) && (
-                <span className={"dl-tgt" + (d != null && Math.abs(d) >= DRIFT_WARN ? " dl-warn" : "")}
-                  title={d == null ? "No target" : `Target ${tgt[p.name]}% · ${Math.abs(d) < 0.05 ? "on target" : `${d > 0 ? "over" : "under"} by ${Math.abs(d).toFixed(1)}pp`}`}>
-                  {d == null ? "" : <>{tgt[p.name]}% <em>{Math.abs(d) < 0.05 ? "0.0" : (d > 0 ? "+" : "") + d.toFixed(1)}</em></>}
-                </span>
-              )}
-              {t && <span className={"dl-trade " + t.cls}>{t.text}</span>}
-            </Tag>
-          );
-        })}
-      </div>
+      {hasTargets && !edit && <div className="dl-ring-key">{tray ? "Dashed: to buy · line: target" : packOf ? "Dashed: to buy · door or drawer: above target" : "Inner ring: now · thin outer ring: target"}</div>}
+      {tray ? (
+        <div className="tray">
+          <TrayHead>{total > 0 ? <CountUp value={total} format={format} /> : "Nothing selected"}</TrayHead>
+          {grid}
+          {total > 0 && <TrayPicture room={railSet.room} rows={slices.map(x => ({
+            name: x.name, color: chipColor(x.name), amount: format(x.value), share: x.pct.toFixed(1) + "%", rail: railSet.rails.get(x.name) }))} />}
+        </div>
+      ) : grid}
       {onSaveTargets && (edit || hasTargets) && (
         <div className="dl-plan">
           <span>Reach the targets by</span>

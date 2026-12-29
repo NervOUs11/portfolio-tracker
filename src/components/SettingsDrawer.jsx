@@ -3,6 +3,7 @@ import { STREAK_THEMES } from "../lib/streakSprites.js";
 import { SPECIALS, THEMES, themeById } from "../lib/themes.js";
 import { themeChanges, TEXT_COLORS, textColor, FONTS, FONT_SCALE, COLORS, LOOKS, MATERIALS, MOVES, IDLE_FX, fontStack, requestFont, skinOf } from "../lib/appearance.js";
 import { SamplePacks } from "./VendingMachine.jsx";
+import { SampleCards } from "./PokerTable.jsx";
 import { Drawer, InfoTip } from "./common.jsx";
 import { REDUCED_MOTION } from "../hooks/anime.js";
 import { useSelectionPill } from "../hooks/selectionPill.js";
@@ -91,7 +92,7 @@ function SpecialPicker({ value, onChange }) {
         <label key={s.id} className={"set-special" + (value === s.id ? " on" : "")}>
           <input type="checkbox" checked={value === s.id} onChange={e => onChange(e.target.checked ? s.id : "none")} />
           <span><b>{s.name}</b><small>{s.note}</small></span>
-          <SamplePacks />
+          {s.id === "poker" ? <SampleCards /> : <SamplePacks />}
         </label>
       ))}
       <p className="set-note">Goes on top of the theme you picked, and keeps its colors.</p>

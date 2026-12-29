@@ -485,7 +485,7 @@ export default function App() {
                   portfolios={isAll ? portfolios : null} />
               </div>
               <div className={"tab-page" + (tab === "tab-holdings" ? " active" : "")} ref={el => (pageRefs.current["tab-holdings"] = el)}>
-                <HoldingsPage active={tab === "tab-holdings"} holdings={holdings} machine={look.special === "jihanki"} onBase={setBase} packs={packs} onPacks={updatePacks} packsFailed={packsFailed}
+                <HoldingsPage active={tab === "tab-holdings"} holdings={holdings} special={look.special} onBase={setBase} packs={packs} onPacks={updatePacks} packsFailed={packsFailed}
                   cashBalances={cashBalances} cashShare={cashShare} rates={rates} onOpenCash={() => setActiveId(CASH_ID)} cv={cv} cashBase={cashBase} tags={tags} realized={realized} onOpenTicker={openTicker} onTagsChange={updateTags}
                   targets={targets[activeId] || {}} onSaveTargets={async (kind, t) => setTargets(await api.saveTargets(activeId, kind, t))} />
               </div>

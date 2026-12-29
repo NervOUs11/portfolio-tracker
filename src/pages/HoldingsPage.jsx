@@ -7,6 +7,7 @@ import {
 import { useAnime, REDUCED_MOTION } from "../hooks/anime.js";
 import { Icon, Hint, SectionHead, useColumnDrag, sortRows } from "../components/common.jsx";
 import VendingMachine from "../components/VendingMachine.jsx";
+import PokerTable from "../components/PokerTable.jsx";
 import { packColors } from "../lib/vending.js";
 import Donut from "../components/Donut.jsx";
 import { exportSvgPng, today, slug } from "../lib/exportImage.js";
@@ -27,26 +28,28 @@ function useUncheckedSet(key) {
   return [set, toggle, clear];
 }
 
-export default function HoldingsPage({ active, holdings, machine, onBase, packs, onPacks, packsFailed, cashBalances, cashShare, rates, onOpenCash, cv, cashBase, tags, onTagsChange, realized, onOpenTicker, targets, onSaveTargets }) {
+export default function HoldingsPage({ active, holdings, special, onBase, packs, onPacks, packsFailed, cashBalances, cashShare, rates, onOpenCash, cv, cashBase, tags, onTagsChange, realized, onOpenTicker, targets, onSaveTargets }) {
   const money = v => fmtMoney(v, cv.base);
-  // With the vending machine on (Settings) the holdings are in it or in the table; the choice is remembered
+  // With an extra on (Settings) the holdings are in the vending machine or on the poker table, or in the plain table; the choice is remembered
+  const machine = special === "jihanki", poker = special === "poker";
   const [view, setViewState] = useState(() => (loadPref("holdingsView", "machine") === "table" ? "table" : "machine"));
   const setView = v => { setViewState(v); savePref("holdingsView", v); };
-  const inMachine = machine && view === "machine";
+  const inSpecial = (machine || poker) && view === "machine";
+  const cash = { balances: cashBalances, share: cashShare, total: cashBase, rates, onOpen: onOpenCash };
   return (
     <>
       <section>
         <SectionHead title="Holdings">
-          {machine && (
+          {(machine || poker) && (
             <div className="chart-range seg-sm" role="group" aria-label="Show holdings as">
-              {[["machine", "Machine"], ["table", "Table"]].map(([k, l]) => (
+              {[["machine", poker ? "Cards" : "Machine"], ["table", "Table"]].map(([k, l]) => (
                 <button key={k} type="button" aria-pressed={view === k} className={"cr-btn" + (view === k ? " active" : "")} onClick={() => setView(k)}>{l}</button>
               ))}
             </div>
           )}
         </SectionHead>
-        {inMachine ? <VendingMachine holdings={holdings} cv={cv} onBase={onBase} onOpenTicker={onOpenTicker} packs={packs} onPacks={onPacks} packsFailed={packsFailed}
-          cash={{ balances: cashBalances, share: cashShare, total: cashBase, rates, onOpen: onOpenCash }} /> : (
+        {inSpecial && machine ? <VendingMachine holdings={holdings} cv={cv} onBase={onBase} onOpenTicker={onOpenTicker} packs={packs} onPacks={onPacks} packsFailed={packsFailed} cash={cash} />
+          : inSpecial ? <PokerTable holdings={holdings} cv={cv} onBase={onBase} onOpenTicker={onOpenTicker} cash={cash} /> : (
         <div className="panel table-wrap">
           <HoldingsTable holdings={holdings} tags={tags} onTagsChange={onTagsChange} active={active} base={cv.base} onOpenTicker={onOpenTicker} />
           <Hint style={{ fontSize: "calc(12px * var(--fs))", marginTop: 10 }}>
@@ -61,7 +64,7 @@ export default function HoldingsPage({ active, holdings, machine, onBase, packs,
       </section>
 
       <section>
-        <AllocationCube machine={machine} packs={packs} holdings={holdings} tags={tags} cashBase={cashBase} active={active} money={money}
+        <AllocationCube machine={machine} poker={poker} packs={packs} holdings={holdings} tags={tags} cashBase={cashBase} active={active} money={money}
           targets={targets} onSaveTargets={onSaveTargets} />
       </section>
 
@@ -255,17 +258,17 @@ const mod4 = n => ((n % 4) + 4) % 4;
 const plainPack = (label, color, type = "stock") => ({ type, label, colors: [color, "#FFFFFF", "#17171C"] });
 const CASH_PACK = { type: "short", label: "CASH", colors: ["#FFD257", "#FFF6D6", "#5C4500"] };
 
-function AllocationCube({ machine, packs, holdings, tags, cashBase, active, money, targets = {}, onSaveTargets }) {
+function AllocationCube({ machine, poker, packs, holdings, tags, cashBase, active, money, targets = {}, onSaveTargets }) {
   // `turn` is unbounded so 4 → 1 keeps turning the same way; the face shown is turn mod 4
   const [turn, setTurn] = useState(() => {
     const i = ALLOC_VIEWS.findIndex(v => v.key === loadPref("allocView", "cost"));
     return i < 0 ? 0 : i;
   });
   const face = mod4(turn);
-  // With Jihanki on, the packs are in a fridge that takes the place of the ring; the choice is remembered
+  // An extra has its own picture in place of the ring: a fridge of packs (Jihanki) or a tray of chips (Poker); the choice is remembered
   const [look, setLookState] = useState(() => (loadPref("allocLook", "fridge") === "chart" ? "chart" : "fridge"));
   const setLook = v => { setLookState(v); savePref("allocLook", v); };
-  const fridge = machine && look === "fridge";
+  const fridge = machine && look === "fridge", tray = poker && look === "fridge";
   const goTurn = t => { setTurn(t); savePref("allocView", ALLOC_VIEWS[mod4(t)].key); };
   // Tabs take the shortest way round (3 → 0 is one step forward, not three back)
   const goFace = i => { const d = mod4(i - face); goTurn(turn + (d === 3 ? -1 : d)); };
@@ -308,14 +311,14 @@ function AllocationCube({ machine, packs, holdings, tags, cashBase, active, mone
     : { type: holdings.find(p => p.ticker === t)?.assetType, label: t, colors: autoColors.get(t), look: packs[t.toUpperCase()] }) : undefined;
 
   const faces = [
-    <Donut id="donutCost" active={active && face === 0} colorOf={colorOf} format={money} {...filter} packOf={tickerPack}
+    <Donut id="donutCost" tray={tray} active={active && face === 0} colorOf={colorOf} format={money} {...filter} packOf={tickerPack}
       items={items.map(p => ({ name: p.ticker, value: p.cost }))} />,
-    <Donut id="donutCur" active={active && face === 1} colorOf={colorOf} format={money} {...filter} packOf={tickerPack}
+    <Donut id="donutCur" tray={tray} active={active && face === 1} colorOf={colorOf} format={money} {...filter} packOf={tickerPack}
       targets={targets.ticker} onSaveTargets={onSaveTargets && (t => onSaveTargets("ticker", t))}
       items={items.map(p => ({ name: p.ticker, value: holdingValue(p) }))} />,
-    <TypePie fridge={fridge} holdings={holdings} cashBase={cashBase} active={active && face === 2} money={money}
+    <TypePie tray={tray} fridge={fridge} holdings={holdings} cashBase={cashBase} active={active && face === 2} money={money}
       targets={targets.type} onSaveTargets={onSaveTargets && (t => onSaveTargets("type", t))} />,
-    <TagPie fridge={fridge} holdings={holdings} tags={tags} cashBase={cashBase} active={active && face === 3} money={money}
+    <TagPie tray={tray} fridge={fridge} holdings={holdings} tags={tags} cashBase={cashBase} active={active && face === 3} money={money}
       targets={targets.tag} onSaveTargets={onSaveTargets && (t => onSaveTargets("tag", t))} />,
   ];
 
@@ -329,12 +332,13 @@ function AllocationCube({ machine, packs, holdings, tags, cashBase, active, mone
         <p><b>Reach the targets by</b> — choose <b>Buy only</b>, <b>Sell only</b> or <b>Buy and sell</b>, and each row shows how much that takes (before fees and tax). Rows with no target are left alone. The same choice is used in <b>Simulate → Rebalance</b>, where you can enter an amount of money and a fee.</p>
         <p><b>Tags</b> — only the tags you select are charted, normalized to 100% among themselves. A stock with several selected tags splits its value equally across them; stocks with no selected tag are excluded. Cash appears as its own slice.</p>
         {machine && <p><b>Fridge</b> — 100 packs, each 1% of the total, rounded to whole packs; the list has the exact shares, and the smallest may only be there. With targets the shelves have a place for every percent of them: dashed packs are still to buy, and what is above its target or has none is in the door.</p>}
+        {poker && <p><b>Tray</b> — 100 chips, each 1% of the total, rounded to whole chips; the figures beside a rail are exact, and a share too small for a chip shows a sliver. With targets a line marks the target and dashed chips are still to buy.</p>}
         <p>Click a legend row to hide or show it; hover a row or slice to see its amount. Switch views with the tabs, the arrows, ← → keys, or a swipe.</p>
       </>}>
         <button type="button" className="png-btn" title="Download this view as PNG" aria-label="Download allocation as PNG"
           onClick={() => {
             const f = faceRefs.current[face];
-            const svgEl = f?.querySelector(".donut-svg, .fridge-svg");
+            const svgEl = f?.querySelector(".donut-svg, .fridge-svg, .tray-svg");
             if (!svgEl) return;
             const legend = [...f.querySelectorAll(".dl-row:not(.off)")].map(r => ({
               color: r.querySelector(".swatch").style.background,
@@ -342,12 +346,12 @@ function AllocationCube({ machine, packs, holdings, tags, cashBase, active, mone
               value: `${r.querySelector(".dl-val").textContent}  ${r.querySelector(".dl-pct").textContent}`,
             }));
             const label = ALLOC_VIEWS[face].label;
-            exportSvgPng({ svg: svgEl, filename: `allocation-${slug(label)}-${today()}.png`, width: 760, chartWidth: fridge ? 712 : 360,
-              title: "Allocation · " + label, subtitle: `${today()} · ${legend.length} item${legend.length === 1 ? "" : "s"}`, legend });
+            exportSvgPng({ svg: svgEl, filename: `allocation-${slug(label)}-${today()}.png`, width: 760, chartWidth: fridge || tray ? 712 : 360,
+              title: "Allocation · " + label, subtitle: `${today()} · ${legend.length} item${legend.length === 1 ? "" : "s"}`, legend: tray ? [] : legend });
           }}><Icon.download /> PNG</button>
-        {machine && (
+        {(machine || poker) && (
           <div className="chart-range seg-sm" role="group" aria-label="Show allocation as">
-            {[["fridge", "Fridge"], ["chart", "Chart"]].map(([k, l]) => (
+            {[["fridge", poker ? "Tray" : "Fridge"], ["chart", "Chart"]].map(([k, l]) => (
               <button key={k} type="button" aria-pressed={look === k} className={"cr-btn" + (look === k ? " active" : "")} onClick={() => setLook(k)}>{l}</button>
             ))}
           </div>
@@ -458,7 +462,7 @@ function RealizedPanel({ realized, base, onOpenTicker }) {
 }
 
 // ---------- Allocation by tag ----------
-function TagPie({ fridge, holdings, tags, cashBase, active, money, targets, onSaveTargets }) {
+function TagPie({ tray, fridge, holdings, tags, cashBase, active, money, targets, onSaveTargets }) {
   const [unchecked, toggle, showAll] = useUncheckedSet("tagUnchecked");
   const known = allTags(tags);
   const list = cashBase > 0.005 ? [...known, "Cash"] : known; // cash joins as its own tag/slice
@@ -482,13 +486,13 @@ function TagPie({ fridge, holdings, tags, cashBase, active, money, targets, onSa
   if (cashBase > 0.005 && selected.has("Cash")) tagVal.Cash = (tagVal.Cash || 0) + cashBase;
   // Every tag gets a legend row; a hidden tag has no value (values depend on which tags are selected)
   const packOf = name => (name === "Cash" ? CASH_PACK : plainPack(name, colorOf(name)));
-  return <Donut id="donutTag" packOf={fridge ? packOf : undefined} active={active} colorOf={colorOf} format={money}
+  return <Donut id="donutTag" tray={tray} packOf={fridge ? packOf : undefined} active={active} colorOf={colorOf} format={money}
     hidden={unchecked} onToggle={toggle} onShowAll={showAll} targets={targets} onSaveTargets={onSaveTargets} cashName="Cash"
     items={list.map(name => ({ name, value: selected.has(name) ? tagVal[name] || 0 : null }))} />;
 }
 
 // ---------- Allocation by asset type (stock / ETF / Thai fund / crypto + cash) ----------
-function TypePie({ fridge, holdings, cashBase, active, money, targets, onSaveTargets }) {
+function TypePie({ tray, fridge, holdings, cashBase, active, money, targets, onSaveTargets }) {
   const [unchecked, toggle, showAll] = useUncheckedSet("typeUnchecked");
   const val = {};
   for (const p of holdings) {
@@ -499,7 +503,7 @@ function TypePie({ fridge, holdings, cashBase, active, money, targets, onSaveTar
   const colorOf = name => name === "Cash" ? CASH_COLOR
     : assetColor(ASSET_TYPES.find(a => a.label === name)?.id);
   const packOf = name => (name === "Cash" ? CASH_PACK : plainPack(name, colorOf(name), ASSET_TYPES.find(a => a.label === name)?.id));
-  return <Donut id="donutType" packOf={fridge ? packOf : undefined} active={active} colorOf={colorOf} format={money}
+  return <Donut id="donutType" tray={tray} packOf={fridge ? packOf : undefined} active={active} colorOf={colorOf} format={money}
     hidden={unchecked} onToggle={toggle} onShowAll={showAll} targets={targets} onSaveTargets={onSaveTargets} cashName="Cash"
     items={Object.entries(val).map(([name, value]) => ({ name, value }))} />;
 }

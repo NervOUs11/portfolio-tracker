@@ -183,7 +183,12 @@ Opens a drawer next to the app; every change applies and is saved at once.
   less. Pick one for its figures; filter and sort beside the machine, the coins switch the currency, and the change tray (おつり) is
   your cash. Allocation becomes a fridge of 100 packs, each 1% (with targets: dashed packs are still to buy, those in the
   door are above target), with a switch back to the chart. **Customize pack** changes the picked one: text or emoji, colors, pattern and shape, or the design of another
-  pack you changed; it is saved as you go and used in every portfolio
+  pack you changed; it is saved as you go and used in every portfolio.
+  **Poker** lays your holdings out as cards on a poker table instead (one extra at a time): ♠ is a stock, ♥ an ETF, ♦ crypto and
+  ♣ a Thai fund, and the largest holding of each is its ace, the next its king and so on (jokers after the two). Pick a card for
+  its figures; the chips switch the currency and hold your cash. **Card art** under the table has eight styles: Gold deco,
+  Classic, Woodblock, Khon, Bull and bear, Bauhaus, Celestial and Pixel. Allocation becomes a dealer's tray of 100 chips, each 1%
+  (with targets: a line marks the target and dashed chips are still to buy), with a switch back to the chart
 - **Colors** — pick your own main text, link, profit, loss, buy / sell / split, asset type and tag colors, each with a
   reset to the theme's color. They also color the matching charts and heatmaps
 - **Sidebar** — for the selected portfolio and the selected menu item separately: a color (eight presets, the theme's own two, or
@@ -446,7 +451,10 @@ systemBlue accent, green/red P&L). Each theme is a `[data-theme="…"]` block of
 is cleaned up when a component re-renders or unmounts.
 
 Extras that go on top of a theme are in `SPECIALS` in the same file. Jihanki offers [VendingMachine.jsx](src/components/VendingMachine.jsx) in place of the table on the Holdings page; what is on its
-shelves is worked out in [src/lib/vending.js](src/lib/vending.js).
+shelves is worked out in [src/lib/vending.js](src/lib/vending.js). Poker offers [PokerTable.jsx](src/components/PokerTable.jsx);
+which holding is which card is in [src/lib/poker.js](src/lib/poker.js), and the card styles are `CARD_STYLES` in
+[src/lib/cardArt.js](src/lib/cardArt.js). Its chip tray is [ChipTray.jsx](src/components/ChipTray.jsx), counted in
+[src/lib/chipTray.js](src/lib/chipTray.js) and drawn in the rows of [Donut.jsx](src/components/Donut.jsx).
 
 ## Privacy
 

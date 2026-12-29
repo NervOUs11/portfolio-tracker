@@ -1850,9 +1850,139 @@ table tfoot td { border-top: 1px solid var(--border); padding-top: 10px; }
 
 /* The switch in Settings, with one pack of each kind */
 .set-special { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--radius-sm); background: var(--fill); border: 2px solid transparent; cursor: pointer; }
+.set-special + .set-special { margin-top: 10px; }
 .set-special.on { border-color: var(--accent); }
 .set-special input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
-.set-special > span:not(.vm-sample) { flex: 1; min-width: 0; }
+.set-special > span:not(.vm-sample, .pk-sample) { flex: 1; min-width: 0; }
 .set-special small { display: block; color: var(--muted); font-size: calc(12px * var(--fs)); margin-top: 2px; }
 .vm-sample { display: flex; gap: 2px; flex: none; }
 .vm-sample .vm-pack { width: 32px; height: 48px; }
+
+/* ---- Poker, an extra: the holdings as cards on a table (components/PokerTable.jsx). Felt, rail and cards keep their colours in every theme ---- */
+.pk > .vm-tools { padding: 0 0 12px; }
+.pk-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.pk-card { display: block; width: 100%; overflow: visible; font-family: var(--font); }
+.pk-side { /* dark in light themes too, like the rail */
+  --text: #FFFFFF; --muted: #C2B08A; --border: #57482A; --green: #4FD873; --red: #FF8078; --accent: #E6C577; --accent-hover: #F2D692; --on-accent: #14110D;
+  min-width: 0; display: flex; border: 1px solid #5B4A2A; border-radius: 16px; background: #1A1510; color: var(--text);
+}
+.pk-side .vm-picked { flex: 1; min-height: 0; }
+.pk-side h3 { font-size: calc(20px * var(--fs)); line-height: 1.25; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-picked { display: grid; grid-template-columns: minmax(96px, 170px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.pk-picked p { font-size: calc(13px * var(--fs)); margin: 2px 0 10px; }
+.pk-picked dl { font-size: calc(13.5px * var(--fs)); }
+.pk-picked dl > div { border-top-style: solid; border-top-width: 1px; }
+.pk-picked .btn-primary { width: 100%; margin-top: 10px; }
+.pk-wrap { container: table / inline-size; min-width: 0; display: flex; }
+.pk-table { position: relative; flex: 1; min-width: 0; background: #4D1522; border: 14px solid #14110D; border-radius: 40px; outline: 2px solid #E6C577; outline-offset: -2px; box-shadow: inset 0 0 0 1.5px #E6C577; padding: 22px 14px; color: #F0D3D8;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 18px 10px; }
+.pk-pot { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; text-align: center; font-size: calc(13px * var(--fs)); }
+.pk-pot b { font: 400 calc(40px * var(--fs))/1.1 "Poiret One", var(--font); color: #E6C577; -webkit-text-stroke: .6px #E6C577; }
+.pk-pot i { font-style: normal; font-weight: 600; color: #A8F0BF; } .pk-pot .down { color: #FFB3AC; }
+.pk-board, .pk-hand { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 10px; }
+.pk-pick { display: block; min-width: 0; padding: 0; border: none; background: none; cursor: pointer; transition: transform .18s; }
+.pk-pick:hover, .pk-pick[aria-pressed="true"] { transform: rotate(var(--r, 0deg)) translateY(-6px); }
+.pk-pick[aria-pressed="true"] .pk-paper { stroke: #FFF3CF; stroke-width: 4; }
+.pk .pk-pick:focus-visible { outline-offset: 3px; border-radius: 8px; }
+.pk-place { display: none; }
+.pk-chips, .pk-cash { font-size: calc(12.5px * var(--fs)); color: inherit; }
+.pk-chips > div, .pk-stack { display: flex; align-items: center; margin-bottom: 4px; }
+.pk-chips > div { gap: 6px; }
+.pk-chips button { padding: 0; border: none; border-radius: 50%; background: none; cursor: pointer; }
+.pk-cash { justify-self: end; padding: 0; border: none; background: none; font-family: inherit; text-align: center; cursor: pointer; }
+.pk-stack { justify-content: center; }
+.pk-stack .pk-chip + .pk-chip { margin-left: -18px; }
+.pk-stack b { margin-left: 5px; }
+.pk-chip { --c: #1D56B0; position: relative; width: 48px; height: 48px; flex: none; display: grid; place-items: center; border-radius: 50%; background: repeating-conic-gradient(from -15deg, #fff 0 30deg, var(--c) 30deg 60deg); box-shadow: 0 2px 0 rgba(0,0,0,.5); color: #fff; font-size: 16px; font-weight: 700; }
+.pk-chip::before { content: ""; position: absolute; inset: 8px; border-radius: 50%; background: var(--c); border: 1.5px solid rgba(255,255,255,.65); }
+.pk-chip { isolation: isolate; } .pk-chip::before { z-index: -1; }
+.pk-chip.THB { --c: #9C2230; } .pk-chip.cash { --c: #1B1B1F; } .pk-chip.cash.THB { --c: #6B3FA0; } .pk-chip.cash.EUR { --c: #1F6B4A; } .pk-chip.cash.JPY { --c: #A34A12; }
+.pk-chips [aria-pressed="true"] .pk-chip::before, .pk-cash[aria-pressed="true"] .pk-chip::before { border: 3px solid #FFD84A; }
+@container table (min-width: 640px) { /* the oval table. One unit is 1/772 of its width, up to the height that makes Cards as tall as Table (about 612px) */
+  .pk-table { --u: min(100cqw / 772, 1.067px); --spare: (100% - 428 * var(--u)); /* the panel beside it can be taller */ display: block; min-height: calc(464 * var(--u)); padding: 0; border-width: calc(18 * var(--u)); border-radius: calc(140 * var(--u)); }
+  .pk-table::after { content: ""; position: absolute; inset: calc(9 * var(--u)); border: 1px solid #8A4654; border-radius: calc(113 * var(--u)); pointer-events: none; }
+  .pk-table > * { position: absolute; z-index: 1; }
+  .pk-pot { inset: calc(14 * var(--u)) 0 auto; flex-direction: row; justify-content: center; align-items: baseline; gap: 10px; }
+  .pk-pot b { font-size: calc(36 * var(--u)); line-height: 1; }
+  .pk-board { left: 0; right: 0; top: calc(62 * var(--u) + var(--spare) * .3); display: flex; justify-content: center; gap: calc(8 * var(--u)); }
+  .pk-board > * { width: calc(100 * var(--u)); }
+  .pk-place { display: block; height: calc(140 * var(--u)); border: 1.5px dashed #8A4654; border-radius: calc(7 * var(--u)); }
+  .pk-chips, .pk-cash { top: calc(152 * var(--u) + var(--spare) * .3); width: calc(92 * var(--u)); text-align: center; white-space: nowrap; }
+  .pk-chips { left: calc(3 * var(--u)); }
+  .pk-cash { right: calc(3 * var(--u)); }
+  .pk-chips > div { justify-content: center; gap: calc(4 * var(--u)); }
+  .pk-chip { width: calc(40 * var(--u)); height: calc(40 * var(--u)); }
+  .pk-hand { left: 50%; top: calc(224 * var(--u) + var(--spare) * .65); width: 0; height: 0; display: block; }
+  .pk-hand .pk-pick { --r: var(--a); position: absolute; left: calc(-48 * var(--u)); width: calc(96 * var(--u)); transform-origin: 50% calc(800 * var(--u)); transform: rotate(var(--a)); }
+  .pk-hand .pk-pick:hover, .pk-hand .pk-pick[aria-pressed="true"] { transform: rotate(var(--a)) translateY(calc(-10 * var(--u))); }
+}
+@container vm (min-width: 640px) and (max-width: 899px) { /* a low panel above the table */
+  .pk-picked { grid-template-columns: 104px minmax(0, 1fr); padding: 14px 18px; }
+  .pk-picked dl { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; }
+  .pk-picked dl > div { padding: 5px 0; }
+  .pk-picked p { margin-bottom: 6px; }
+}
+@container vm (min-width: 900px) {
+  .pk-grid { grid-template-columns: 268px minmax(0, 1fr); }
+  .pk-side { min-height: 495px; } /* the same for a card and for the cash */
+  .pk-picked { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 14px 20px; align-content: space-between; }
+  .pk-picked h3 { display: none; } /* it is on the card */
+  .pk-picked > .pk-card { width: 160px; margin: 0 auto; }
+  .pk-picked dl > div { padding: 5px 0; }
+  .pk-picked p { text-align: center; margin: 0 0 4px; }
+}
+.pk-arts { margin: 12px 0 0; padding: 6px; border: none; border-radius: 14px; background: var(--panel); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.pk-arts legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pk-arts label { position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 10px 4px 8px; border-radius: 10px; font-size: calc(12.5px * var(--fs)); text-align: center; line-height: 1.25; cursor: pointer; }
+.pk-arts label:hover { background: var(--fill); }
+.pk-arts label:has(:checked) { background: var(--fill); box-shadow: inset 0 0 0 2px var(--accent); }
+.pk-arts label:has(:focus-visible) { outline: 3px solid #FFC21A; outline-offset: 2px; }
+.pk-arts input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pk-arts .pk-card { width: 62px; }
+@container vm (max-width: 480px) { /* the card above its figures */
+  .pk-picked { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px; }
+  .pk-picked h3 { display: none; }
+  .pk-picked > .pk-card { width: 132px; margin: 0 auto; }
+  .pk-picked p { text-align: center; }
+}
+@container vm (min-width: 560px) { /* the name beside the card, so the strip is low */
+  .pk-arts label { flex-direction: row; gap: 8px; padding: 5px 8px; text-align: left; }
+  .pk-arts .pk-card { width: 30px; flex: none; }
+}
+@container vm (min-width: 900px) { .pk-arts { grid-template-columns: repeat(8, auto); } }
+@container vm (min-width: 900px) and (max-width: 1039px) {
+  .pk-grid { grid-template-columns: 244px minmax(0, 1fr); }
+  .pk-arts label { padding: 5px 6px; gap: 6px; font-size: calc(12px * var(--fs)); white-space: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) { .pk-pick { transition: none; } }
+.pk-sample { display: flex; flex: none; gap: 3px; }
+.pk-sample .pk-card { width: 34px; }
+
+/* Poker's Allocation: the legend rows as the rails of a dealer's chip tray (components/ChipTray.jsx). Dark in every theme, like the table */
+.tray {
+  --panel: #1A1510; --text: #FFFFFF; --muted: #DCC9A2; --faint: #A8946A; --ink: 255,255,255; --fill: rgba(255,255,255,.1); --fill-hover: rgba(255,255,255,.18);
+  --amber: #FFB340; --buy: #4FD873; --sell: #FF8078; --accent: #E6C577; --link: #E6C577;
+  container: tray / inline-size; padding: 14px; border: 2px solid #E6C577; border-radius: 26px; background: #4D1522; color: var(--text);
+}
+.tray-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 0 8px 10px; font-size: calc(13px * var(--fs)); color: #F0D3D8; }
+.tray-head b { font: 400 calc(32px * var(--fs))/1.1 "Poiret One", var(--font); color: #E6C577; -webkit-text-stroke: .5px #E6C577; }
+.tray .dl-grid { --side: 54px; columns: 1; column-gap: 18px; padding: 8px 8px 7px; border: 1.5px solid #8A6A35; border-radius: 14px; background: #2A1A10; }
+.tray .dl-grid.has-tgt { --side: 88px; }
+.tray .dl-grid.editing { --side: 112px; }
+.tray .dl-grid .dl-row { grid-template: "name rail pct" auto "val rail tgt" auto / 118px minmax(0, 1fr) var(--side); gap: 1px 10px; padding: 5px 8px; }
+.tray .dl-grid:not(.has-tgt) .dl-row { grid-template-areas: "name rail pct" "val rail pct"; }
+.tray .swatch { display: none; }
+.tray .dl-name { grid-area: name; align-self: end; font-weight: 700; color: #E6C577; }
+.tray .dl-val { grid-area: val; align-self: start; text-align: left; font-size: calc(12px * var(--fs)); white-space: nowrap; }
+.tray .dl-pct { grid-area: pct; font-weight: 700; font-size: calc(14px * var(--fs)); }
+.tray .dl-tgt, .tray .dl-tin { grid-area: tgt; }
+.tray .dl-trade { grid-column: 1 / -1; margin-top: 0; }
+.tray-rail { grid-area: rail; display: block; height: 42px; padding: 4px 5px; border: 1px solid #6B4F2A; border-radius: 9px; background: #120B07; }
+.tray-rail svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.tray-svg { display: none; }
+@container tray (min-width: 760px) { .tray .dl-grid { columns: 2; } }
+@container tray (max-width: 520px) { /* the rail under the name, as wide as the tray */
+  .tray .dl-grid .dl-row, .tray .dl-grid:not(.has-tgt) .dl-row { grid-template: "name pct" auto "val tgt" auto "rail rail" auto / minmax(0, 1fr) auto; gap: 2px 10px; padding: 6px 2px 8px; }
+  .tray .dl-grid:not(.has-tgt) .dl-row { grid-template-areas: "name pct" "val pct" "rail rail"; }
+  .tray-rail { margin-top: 3px; height: 36px; }
+}
